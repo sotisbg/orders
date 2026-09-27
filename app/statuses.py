@@ -14,7 +14,7 @@ STATUS_ORDER = [
 
 STATUS_LABELS = {
     "no_blank": "Няма бланка",
-    "blank_ordered": "Поръчана",
+    "blank_ordered": "Налична",
     "hollowed": "Вдълбано",
     "ground": "Шлифовано",
     "figured_waiting_send": "Фигурирано",
@@ -26,7 +26,7 @@ STATUS_LABELS = {
 
 STATUS_LABELS_LONG = {
     "no_blank": "Няма поръчана заготовка",
-    "blank_ordered": "Заготовка поръчана, чака изработка",
+    "blank_ordered": "Заготовка налична, чака изработка",
     "hollowed": "Вдълбано, чака шлифоване",
     "ground": "Шлифовано, чака фигуриране",
     "figured_waiting_send": "Фигурирано, чака изпращане за алуминизация",
@@ -38,14 +38,14 @@ STATUS_LABELS_LONG = {
 
 STATUS_COLORS = {
     "no_blank": "#e0e0e0",
-    "blank_ordered": "#ffe066",
-    "hollowed": "#ffb84d",
-    "ground": "#66d9ef",
-    "figured_waiting_send": "#4d79ff",
-    "figured_sent": "#20b2aa",
-    "ready_waiting_ship": "#8bc34a",
-    "shipped_done": "#2e7d32",
-    "cancelled": "#e53935",
+    "blank_ordered": "#fff2b2",
+    "hollowed": "#ffd8a8",
+    "ground": "#b3e5fc",
+    "figured_waiting_send": "#c5cae9",
+    "figured_sent": "#b2dfdb",
+    "ready_waiting_ship": "#dcedc8",
+    "shipped_done": "#a5d6a7",
+    "cancelled": "#ffcdd2",
 }
 
 COATING_TYPES = ["", "SAP", "SAP-EH"]
