@@ -1,12 +1,46 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QHeaderView, QInputDialog, QMessageBox,
-    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QHeaderView, QLineEdit, QMessageBox, QPushButton, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app import models
 
 COLS = ["Доставчик", "Контакт", "Бележки"]
+
+
+class EditSupplierDialog(QDialog):
+    def __init__(self, parent, supplier_id, name, contact, notes):
+        super().__init__(parent)
+        self.supplier_id = supplier_id
+        self.setWindowTitle("Доставчик")
+        layout = QFormLayout(self)
+
+        self.name_edit = QLineEdit(name)
+        self.contact_edit = QLineEdit(contact)
+        self.notes_edit = QLineEdit(notes)
+
+        layout.addRow("Име:", self.name_edit)
+        layout.addRow("Контакт:", self.contact_edit)
+        layout.addRow("Бележки:", self.notes_edit)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def save(self):
+        name = self.name_edit.text().strip()
+        if not name:
+            return
+        if self.supplier_id is None:
+            models.create_supplier(name, self.contact_edit.text().strip(), self.notes_edit.text().strip())
+        else:
+            models.update_supplier(
+                self.supplier_id, name, self.contact_edit.text().strip(),
+                self.notes_edit.text().strip(),
+            )
 
 
 class SuppliersTab(QWidget):
@@ -27,15 +61,14 @@ class SuppliersTab(QWidget):
         self.table = QTableWidget(0, len(COLS))
         self.table.setHorizontalHeaderLabels(COLS)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.table.itemChanged.connect(self._on_item_changed)
+        self.table.doubleClicked.connect(self.edit_selected)
         layout.addWidget(self.table)
 
-        self._loading = False
         self.refresh()
 
     def refresh(self):
-        self._loading = True
         rows = models.list_suppliers()
         self.table.setRowCount(len(rows))
         for r, s in enumerate(rows):
@@ -44,25 +77,24 @@ class SuppliersTab(QWidget):
                 item = QTableWidgetItem(val)
                 item.setData(Qt.UserRole, s["id"])
                 self.table.setItem(r, col, item)
-        self._loading = False
 
-    def _on_item_changed(self, item):
-        if self._loading:
+    def edit_selected(self):
+        row = self.table.currentRow()
+        if row < 0:
             return
-        row = item.row()
         supplier_id = self.table.item(row, 0).data(Qt.UserRole)
-        name = self.table.item(row, 0).text().strip()
-        contact = self.table.item(row, 1).text().strip()
-        notes = self.table.item(row, 2).text().strip()
-        if not name:
+        name = self.table.item(row, 0).text()
+        contact = self.table.item(row, 1).text()
+        notes = self.table.item(row, 2).text()
+        dlg = EditSupplierDialog(self, supplier_id, name, contact, notes)
+        if dlg.exec():
+            dlg.save()
             self.refresh()
-            return
-        models.update_supplier(supplier_id, name, contact, notes)
 
     def add_supplier(self):
-        name, ok = QInputDialog.getText(self, "Нов доставчик", "Име:")
-        if ok and name.strip():
-            models.create_supplier(name.strip())
+        dlg = EditSupplierDialog(self, None, "", "", "")
+        if dlg.exec():
+            dlg.save()
             self.refresh()
 
     def delete_selected(self):

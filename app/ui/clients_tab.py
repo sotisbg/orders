@@ -1,12 +1,43 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QHeaderView, QMessageBox, QPushButton,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
+    QHeaderView, QLineEdit, QMessageBox, QPushButton, QTableWidget,
+    QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app import models
 
 COLS = ["Клиент", "Държава", "Контакт", "Брой поръчки"]
+
+
+class EditClientDialog(QDialog):
+    def __init__(self, parent, client_id, name, country, contact):
+        super().__init__(parent)
+        self.client_id = client_id
+        self.setWindowTitle("Клиент")
+        layout = QFormLayout(self)
+
+        self.name_edit = QLineEdit(name)
+        self.country_edit = QLineEdit(country)
+        self.contact_edit = QLineEdit(contact)
+
+        layout.addRow("Име:", self.name_edit)
+        layout.addRow("Държава:", self.country_edit)
+        layout.addRow("Контакт:", self.contact_edit)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def save(self):
+        name = self.name_edit.text().strip()
+        if not name:
+            return
+        models.update_client(
+            self.client_id, name, self.country_edit.text().strip(),
+            self.contact_edit.text().strip(),
+        )
 
 
 class ClientsTab(QWidget):
@@ -24,15 +55,14 @@ class ClientsTab(QWidget):
         self.table = QTableWidget(0, len(COLS))
         self.table.setHorizontalHeaderLabels(COLS)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
-        self.table.itemChanged.connect(self._on_item_changed)
+        self.table.doubleClicked.connect(self.edit_selected)
         layout.addWidget(self.table)
 
-        self._loading = False
         self.refresh()
 
     def refresh(self):
-        self._loading = True
         rows = models.list_clients()
         self.table.setRowCount(len(rows))
         for r, entry in enumerate(rows):
@@ -41,23 +71,20 @@ class ClientsTab(QWidget):
             for col, val in enumerate(values):
                 item = QTableWidgetItem(val)
                 item.setData(Qt.UserRole, c["id"])
-                if col == 3:
-                    item.setFlags(item.flags() & ~Qt.ItemIsEditable)
                 self.table.setItem(r, col, item)
-        self._loading = False
 
-    def _on_item_changed(self, item):
-        if self._loading or item.column() == 3:
+    def edit_selected(self):
+        row = self.table.currentRow()
+        if row < 0:
             return
-        row = item.row()
         client_id = self.table.item(row, 0).data(Qt.UserRole)
-        name = self.table.item(row, 0).text().strip()
-        country = self.table.item(row, 1).text().strip()
-        contact = self.table.item(row, 2).text().strip()
-        if not name:
+        name = self.table.item(row, 0).text()
+        country = self.table.item(row, 1).text()
+        contact = self.table.item(row, 2).text()
+        dlg = EditClientDialog(self, client_id, name, country, contact)
+        if dlg.exec():
+            dlg.save()
             self.refresh()
-            return
-        models.update_client(client_id, name, country, contact)
 
     def delete_selected(self):
         row = self.table.currentRow()

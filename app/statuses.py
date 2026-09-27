@@ -16,7 +16,7 @@ STATUS_LABELS = {
     "no_blank": "Няма бланка",
     "blank_ordered": "Поръчана бланка",
     "hollowed": "Вдълбано",
-    "ground": "Шлифоване",
+    "ground": "Шлифовано",
     "figured_waiting_send": "Фигурирано",
     "figured_sent": "Очаквано",
     "ready_waiting_ship": "Алуминизирано",
