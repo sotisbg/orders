@@ -1,8 +1,9 @@
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
     QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
-    QPlainTextEdit, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
+    QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
 )
 
@@ -27,9 +28,9 @@ class OrderDialog(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
-        self.order_number_edit = QSpinBox()
-        self.order_number_edit.setRange(1, 999999)
-        self.order_number_edit.setValue(order_id if order_id is not None else models.next_order_id())
+        self.order_number_edit = QLineEdit()
+        self.order_number_edit.setValidator(QIntValidator(1, 999999))
+        self.order_number_edit.setText(str(order_id if order_id is not None else models.next_order_id()))
         self.client_edit = QLineEdit()
         self.country_edit = QLineEdit()
         self.order_date_edit = QDateEdit(calendarPopup=True)
@@ -163,7 +164,11 @@ class OrderDialog(QDialog):
             return
         client_id = models.find_or_create_client(client_name, self.country_edit.text().strip())
 
-        new_order_number = self.order_number_edit.value()
+        try:
+            new_order_number = int(self.order_number_edit.text().strip())
+        except ValueError:
+            QMessageBox.warning(self, "Грешка", "№ на поръчка трябва да е число.")
+            return
         if (self._original_order_id is not None
                 and new_order_number != self._original_order_id
                 and models.order_id_exists(new_order_number)):

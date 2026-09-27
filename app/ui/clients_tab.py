@@ -46,8 +46,11 @@ class ClientsTab(QWidget):
         layout = QVBoxLayout(self)
 
         toolbar = QHBoxLayout()
+        edit_btn = QPushButton("Редактирай")
+        edit_btn.clicked.connect(self.edit_selected)
         del_btn = QPushButton("Изтрий избрания клиент")
         del_btn.clicked.connect(self.delete_selected)
+        toolbar.addWidget(edit_btn)
         toolbar.addWidget(del_btn)
         toolbar.addStretch()
         layout.addLayout(toolbar)
