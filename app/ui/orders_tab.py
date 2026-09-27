@@ -1,0 +1,132 @@
+from datetime import date
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QAbstractItemView, QHBoxLayout, QHeaderView, QLineEdit, QMessageBox,
+    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+)
+
+from app import models
+from app.statuses import STATUS_LABELS
+from app.ui.order_dialog import OrderDialog
+
+COLS = ["№", "Клиент", "Държава", "Диаметри", "Прогрес", "Дата на заявка",
+        "Краен срок", "Плащане", "Бележки"]
+
+OVERDUE_COLOR = QColor("#ffcdd2")
+DUE_SOON_COLOR = QColor("#fff3cd")
+UNPAID_COLOR = QColor("#ffe0b2")
+
+
+class OrdersTab(QWidget):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+
+        toolbar = QHBoxLayout()
+        new_btn = QPushButton("+ Нова поръчка")
+        new_btn.clicked.connect(self.new_order)
+        edit_btn = QPushButton("Редактирай")
+        edit_btn.clicked.connect(self.edit_selected)
+        del_btn = QPushButton("Изтрий")
+        del_btn.clicked.connect(self.delete_selected)
+        self.search_edit = QLineEdit()
+        self.search_edit.setPlaceholderText("Търсене по клиент…")
+        self.search_edit.textChanged.connect(self.refresh)
+        toolbar.addWidget(new_btn)
+        toolbar.addWidget(edit_btn)
+        toolbar.addWidget(del_btn)
+        toolbar.addStretch()
+        toolbar.addWidget(self.search_edit)
+        layout.addLayout(toolbar)
+
+        self.table = QTableWidget(0, len(COLS))
+        self.table.setHorizontalHeaderLabels(COLS)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.Stretch)
+        self.table.doubleClicked.connect(self.edit_selected)
+        layout.addWidget(self.table)
+
+        self.refresh()
+
+    def refresh(self):
+        query = self.search_edit.text().strip().lower()
+        orders = models.list_orders()
+        today = date.today()
+
+        rows = []
+        for o in orders:
+            od = o["order"]
+            if query and query not in (od["client_name"] or "").lower():
+                continue
+            rows.append(o)
+
+        self.table.setRowCount(len(rows))
+        for r, o in enumerate(rows):
+            od = o["order"]
+            mirrors = o["mirrors"]
+            diameters = ", ".join(sorted({f"{m['diameter_mm']:g}" for m in mirrors if m["diameter_mm"]}))
+            done = sum(1 for m in mirrors if m["status"] == "shipped_done")
+            cancelled = sum(1 for m in mirrors if m["status"] == "cancelled")
+            active = len(mirrors) - cancelled
+            progress = f"{done}/{active}" if active else "-"
+
+            values = [
+                str(od["id"]), od["client_name"], od["client_country"] or "",
+                diameters, progress, od["order_date"] or "", od["deadline_date"] or "",
+                od["payment_status"] or "", (od["notes"] or "").replace("\n", " | "),
+            ]
+            for c, val in enumerate(values):
+                item = QTableWidgetItem(val)
+                item.setData(Qt.UserRole, od["id"])
+                self.table.setItem(r, c, item)
+
+            row_color = None
+            deadline = od["deadline_date"]
+            if deadline:
+                try:
+                    y, m_, d_ = (int(p) for p in deadline.split("-"))
+                    dl = date(y, m_, d_)
+                    if dl < today and active > done:
+                        row_color = OVERDUE_COLOR
+                    elif (dl - today).days <= 14 and active > done:
+                        row_color = DUE_SOON_COLOR
+                except ValueError:
+                    pass
+            if row_color is None and "неплатено" in (od["payment_status"] or "").lower():
+                row_color = UNPAID_COLOR
+
+            if row_color:
+                for c in range(len(COLS)):
+                    self.table.item(r, c).setBackground(row_color)
+
+    def _selected_order_id(self):
+        row = self.table.currentRow()
+        if row < 0:
+            return None
+        return self.table.item(row, 0).data(Qt.UserRole)
+
+    def new_order(self):
+        dlg = OrderDialog(self)
+        if dlg.exec():
+            self.refresh()
+
+    def edit_selected(self):
+        order_id = self._selected_order_id()
+        if order_id is None:
+            return
+        dlg = OrderDialog(self, order_id)
+        if dlg.exec():
+            self.refresh()
+
+    def delete_selected(self):
+        order_id = self._selected_order_id()
+        if order_id is None:
+            return
+        if QMessageBox.question(
+            self, "Изтриване", f"Да изтрия ли поръчка № {order_id} заедно с всички огледала в нея?"
+        ) == QMessageBox.Yes:
+            models.delete_order(order_id)
+            self.refresh()
