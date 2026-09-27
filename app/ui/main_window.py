@@ -16,7 +16,7 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("AstroReflect - Поръчки")
-        self.resize(1200, 750)
+        self.resize(1450, 800)
 
         self.tabs = QTabWidget()
         self.orders_tab = OrdersTab()

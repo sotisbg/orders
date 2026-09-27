@@ -8,9 +8,9 @@ from PySide6.QtWidgets import (
 
 from app import models
 
-COLS = ["Диаметър (мм)", "Дебелина (мм)", "Резервни на склад",
-        "Поръчани от доставчик", "Доставчик", "Бележки",
-        "Чакащи огледала без заготовка", "Предложение за поръчка"]
+COLS = ["Диаметър\n(мм)", "Дебелина\n(мм)", "Резервни\nна склад",
+        "Поръчани от\nдоставчик", "Доставчик", "Бележки",
+        "Чакащи огледала\nбез заготовка", "Предложение\nза поръчка"]
 
 NEED_COLOR = QColor("#ffcdd2")
 
@@ -100,6 +100,8 @@ class StockTab(QWidget):
         self.table.setHorizontalHeaderLabels(COLS)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
+        self.table.horizontalHeader().setMinimumHeight(42)
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
         self.table.doubleClicked.connect(self.edit_selected)
         layout.addWidget(self.table)
@@ -129,6 +131,7 @@ class StockTab(QWidget):
                 if c == 7 and suggestion:
                     item.setBackground(NEED_COLOR)
                 self.table.setItem(r, c, item)
+        self.table.resizeColumnsToContents()
 
     def _selected_stock(self):
         row = self.table.currentRow()

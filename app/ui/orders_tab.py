@@ -12,8 +12,8 @@ from app import models
 from app.statuses import STATUS_LABELS
 from app.ui.order_dialog import OrderDialog
 
-COLS = ["№", "Клиент", "Държава", "Диаметри", "Прогрес", "Дата на заявка",
-        "Краен срок", "Плащане", "Бележки"]
+COLS = ["№", "Клиент", "Държава", "Диаметри", "Прогрес", "Дата на\nзаявка",
+        "Краен\nсрок", "Плащане", "Бележки"]
 
 OVERDUE_COLOR = QColor("#ffcdd2")
 DUE_SOON_COLOR = QColor("#fff3cd")
@@ -47,6 +47,8 @@ class OrdersTab(QWidget):
         self.table.setHorizontalHeaderLabels(COLS)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
+        self.table.horizontalHeader().setMinimumHeight(42)
         self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.Stretch)
         self.table.doubleClicked.connect(self.edit_selected)
         layout.addWidget(self.table)
@@ -115,6 +117,7 @@ class OrdersTab(QWidget):
             if row_color:
                 for c in range(len(COLS)):
                     self.table.item(r, c).setBackground(row_color)
+        self.table.resizeColumnsToContents()
 
     def _selected_order_id(self):
         row = self.table.currentRow()

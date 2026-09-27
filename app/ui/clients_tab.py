@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
 
 from app import models
 
-COLS = ["Клиент", "Държава", "Контакт", "Брой поръчки"]
+COLS = ["Клиент", "Държава", "Контакт", "Брой\nпоръчки"]
 
 
 class EditClientDialog(QDialog):
@@ -59,6 +59,8 @@ class ClientsTab(QWidget):
         self.table.setHorizontalHeaderLabels(COLS)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
+        self.table.horizontalHeader().setMinimumHeight(42)
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         self.table.doubleClicked.connect(self.edit_selected)
         layout.addWidget(self.table)
@@ -75,6 +77,7 @@ class ClientsTab(QWidget):
                 item = QTableWidgetItem(val)
                 item.setData(Qt.UserRole, c["id"])
                 self.table.setItem(r, col, item)
+        self.table.resizeColumnsToContents()
 
     def edit_selected(self):
         row = self.table.currentRow()
