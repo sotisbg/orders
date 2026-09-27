@@ -38,6 +38,17 @@ class MainWindow(QMainWindow):
         menu = self.menuBar().addMenu("Файл")
         backup_action = menu.addAction("Архивирай локално…")
         backup_action.triggered.connect(self.backup_locally)
+        log_action = menu.addAction("Покажи лог за грешки…")
+        log_action.triggered.connect(self.show_error_log)
+
+    def show_error_log(self):
+        path = os.path.join(db.data_dir(), "error.log")
+        if not os.path.exists(path):
+            QMessageBox.information(self, "Лог за грешки", "Няма записани грешки досега.")
+            return
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+        QMessageBox.information(self, "Лог за грешки (последно)", text[-3000:])
 
     def _on_tab_changed(self, index):
         widget = self.tabs.widget(index)
