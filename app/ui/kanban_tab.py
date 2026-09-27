@@ -33,7 +33,7 @@ class MirrorCard(QFrame):
         if mirror["thickness_mm"]:
             layout.addWidget(QLabel(f"Дебелина: {mirror['thickness_mm']:g} мм"))
 
-        if mirror["order_id"]:
+        if mirror["order_id"] is not None:
             client = QLabel(f"{mirror['client_name']}  (поръчка №{mirror['order_number']})")
             client.setStyleSheet("color: #555;")
             layout.addWidget(client)

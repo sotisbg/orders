@@ -18,6 +18,7 @@ COLS = ["№", "Клиент", "Държава", "Диаметри", "Прогр
 OVERDUE_COLOR = QColor("#ffcdd2")
 DUE_SOON_COLOR = QColor("#fff3cd")
 UNPAID_COLOR = QColor("#ffe0b2")
+DONE_COLOR = QColor("#c8e6c9")
 
 
 class OrdersTab(QWidget):
@@ -77,18 +78,19 @@ class OrdersTab(QWidget):
             cancelled = sum(1 for m in mirrors if m["status"] == "cancelled")
             active = len(mirrors) - cancelled
             progress = f"{done}/{active}" if active else "-"
+            completed = active > 0 and done == active
 
             row_color = None
-            deadline_text = od["deadline_date"] or ""
+            deadline_text = "Изпълнено" if completed else (od["deadline_date"] or "")
             deadline = od["deadline_date"]
-            if deadline:
+            if not completed and deadline:
                 try:
                     y, m_, d_ = (int(p) for p in deadline.split("-"))
                     dl = date(y, m_, d_)
-                    if dl < today and active > done:
+                    if dl < today:
                         row_color = OVERDUE_COLOR
                         deadline_text = f"⚠ {deadline_text} (просрочено)"
-                    elif (dl - today).days <= 14 and active > done:
+                    elif (dl - today).days <= 14:
                         row_color = DUE_SOON_COLOR
                         deadline_text = f"{deadline_text} (наближава)"
                 except ValueError:
@@ -97,6 +99,8 @@ class OrdersTab(QWidget):
             if row_color is None and "неплатено" in payment_text.lower():
                 row_color = UNPAID_COLOR
                 payment_text = f"⚠ {payment_text}"
+            if row_color is None and completed:
+                row_color = DONE_COLOR
 
             values = [
                 od["order_number"], od["client_name"], od["client_country"] or "",

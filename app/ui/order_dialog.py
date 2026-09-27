@@ -1,6 +1,6 @@
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QDate
 from PySide6.QtWidgets import (
-    QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
     QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem,
     QVBoxLayout, QWidget,
@@ -33,21 +33,31 @@ class OrderDialog(QDialog):
         self.country_edit = QLineEdit()
         self.order_date_edit = QDateEdit(calendarPopup=True)
         self.order_date_edit.setDisplayFormat("yyyy-MM-dd")
+        self.order_date_none = QCheckBox("без дата")
+        self.order_date_none.toggled.connect(self.order_date_edit.setDisabled)
         self.deadline_edit = QDateEdit(calendarPopup=True)
         self.deadline_edit.setDisplayFormat("yyyy-MM-dd")
+        self.deadline_none = QCheckBox("без дата")
+        self.deadline_none.toggled.connect(self.deadline_edit.setDisabled)
         self.invoice_number_edit = QLineEdit()
         self.invoice_amount_edit = QLineEdit()
         self.payment_combo = QComboBox()
         self.payment_combo.addItems(PAYMENT_STATUSES)
-        self.payment_combo.setEditable(True)
         self.notes_edit = QPlainTextEdit()
         self.notes_edit.setFixedHeight(70)
+
+        order_date_row = QHBoxLayout()
+        order_date_row.addWidget(self.order_date_edit)
+        order_date_row.addWidget(self.order_date_none)
+        deadline_row = QHBoxLayout()
+        deadline_row.addWidget(self.deadline_edit)
+        deadline_row.addWidget(self.deadline_none)
 
         form.addRow("№ на поръчка:", self.order_number_edit)
         form.addRow("Клиент:", self.client_combo)
         form.addRow("Държава:", self.country_edit)
-        form.addRow("Дата на заявка:", self.order_date_edit)
-        form.addRow("Краен срок:", self.deadline_edit)
+        form.addRow("Дата на заявка:", order_date_row)
+        form.addRow("Краен срок:", deadline_row)
         form.addRow("Фактура №:", self.invoice_number_edit)
         form.addRow("Сума по фактура:", self.invoice_amount_edit)
         form.addRow("Плащане:", self.payment_combo)
@@ -80,6 +90,8 @@ class OrderDialog(QDialog):
         else:
             self.order_number_edit.setText(models.next_order_number())
             self.setWindowTitle("Поръчка")
+            self.order_date_edit.setDate(QDate.currentDate())
+            self.deadline_none.setChecked(True)
 
     def _load_clients(self):
         self.client_combo.clear()
@@ -104,11 +116,18 @@ class OrderDialog(QDialog):
         self.country_edit.setText(order["client_country"] or "")
         if order["order_date"]:
             self.order_date_edit.setDate(_qdate(order["order_date"]))
+        else:
+            self.order_date_none.setChecked(True)
         if order["deadline_date"]:
             self.deadline_edit.setDate(_qdate(order["deadline_date"]))
+        else:
+            self.deadline_none.setChecked(True)
         self.invoice_number_edit.setText(order["invoice_number"] or "")
         self.invoice_amount_edit.setText(order["invoice_amount"] or "")
-        self.payment_combo.setCurrentText(order["payment_status"] or "")
+        payment_status = order["payment_status"] or ""
+        if payment_status and self.payment_combo.findText(payment_status) < 0:
+            self.payment_combo.addItem(payment_status)
+        self.payment_combo.setCurrentText(payment_status)
         self.notes_edit.setPlainText(order["notes"] or "")
         for m in mirrors:
             self.add_mirror_row(m)
@@ -194,8 +213,8 @@ class OrderDialog(QDialog):
             )
             return
 
-        order_date = self.order_date_edit.date().toString("yyyy-MM-dd")
-        deadline_date = self.deadline_edit.date().toString("yyyy-MM-dd")
+        order_date = "" if self.order_date_none.isChecked() else self.order_date_edit.date().toString("yyyy-MM-dd")
+        deadline_date = "" if self.deadline_none.isChecked() else self.deadline_edit.date().toString("yyyy-MM-dd")
         invoice_number = self.invoice_number_edit.text().strip()
         invoice_amount = self.invoice_amount_edit.text().strip()
         payment_status = self.payment_combo.currentText().strip()
