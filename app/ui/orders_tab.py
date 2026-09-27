@@ -1,3 +1,4 @@
+import re
 from collections import Counter
 from datetime import date
 
@@ -14,6 +15,14 @@ from app.ui.order_dialog import OrderDialog
 
 COLS = ["№", "Клиент", "Държава", "Диаметри", "Прогрес", "Дата на\nзаявка",
         "Краен\nсрок", "Плащане", "Бележки"]
+
+def _order_number_key(order_number: str):
+    """Естествено подреждане: '110-2' застава до '110', не след цифрата 1."""
+    m = re.match(r"^-?\d+", order_number or "")
+    if m:
+        return (1, int(m.group()), order_number)
+    return (0, 0, order_number)
+
 
 OVERDUE_COLOR = QColor("#ffcdd2")
 DUE_SOON_COLOR = QColor("#fff3cd")
@@ -66,6 +75,7 @@ class OrdersTab(QWidget):
             if query and query not in (od["client_name"] or "").lower():
                 continue
             rows.append(o)
+        rows.sort(key=lambda o: _order_number_key(o["order"]["order_number"]), reverse=True)
 
         self.table.setRowCount(len(rows))
         for r, o in enumerate(rows):

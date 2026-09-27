@@ -10,7 +10,7 @@ from app import models
 from app.statuses import COATING_TYPES, PAYMENT_STATUSES, STATUS_LABELS, STATUS_ORDER
 
 
-MIRROR_COLS = ["Диаметър (мм)", "Дебелина (мм)", "Спецификация",
+MIRROR_COLS = ["Диаметър\n(мм)", "Дебелина\n(мм)", "Спецификация",
                "Заготовка №", "Покритие", "Статус", "Бележки"]
 
 
@@ -67,6 +67,8 @@ class OrderDialog(QDialog):
         layout.addWidget(QLabel("Огледала в тази поръчка:"))
         self.mirror_table = QTableWidget(0, len(MIRROR_COLS))
         self.mirror_table.setHorizontalHeaderLabels(MIRROR_COLS)
+        self.mirror_table.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
+        self.mirror_table.horizontalHeader().setMinimumHeight(42)
         self.mirror_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         layout.addWidget(self.mirror_table)
 
@@ -183,6 +185,7 @@ class OrderDialog(QDialog):
         item = QTableWidgetItem()
         item.setData(Qt.UserRole, row_id)
         self.mirror_table.setVerticalHeaderItem(row, item)
+        self.mirror_table.resizeColumnsToContents()
 
     def remove_selected_mirror(self):
         row = self.mirror_table.currentRow()
