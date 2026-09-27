@@ -107,9 +107,8 @@ class OrderDialog(QDialog):
         thickness.setDecimals(1)
         thickness.setSuffix(" мм")
         spec = QLineEdit()
-        blank = QSpinBox()
-        blank.setRange(0, 999999)
-        blank.setSpecialValueText("(без №)")
+        blank = QLineEdit()
+        blank.setPlaceholderText("(без №)")
         coating = QComboBox()
         coating.addItems(COATING_TYPES)
         status = QComboBox()
@@ -121,8 +120,7 @@ class OrderDialog(QDialog):
             diam.setValue(mirror["diameter_mm"] or 0)
             thickness.setValue(mirror["thickness_mm"] or 0)
             spec.setText(mirror["spec_text"] or "")
-            blank_text = mirror["blank_number"] or ""
-            blank.setValue(int(blank_text) if str(blank_text).isdigit() else 0)
+            blank.setText(mirror["blank_number"] or "")
             coating.setCurrentText(mirror["coating_type"] or "")
             idx = status.findData(mirror["status"])
             status.setCurrentIndex(max(idx, 0))
@@ -134,7 +132,7 @@ class OrderDialog(QDialog):
                 suggested = models.next_blank_number()
                 self._next_suggested_blank = int(suggested) if suggested else None
             if self._next_suggested_blank is not None:
-                blank.setValue(self._next_suggested_blank)
+                blank.setText(str(self._next_suggested_blank))
                 self._next_suggested_blank += 1
 
         self.mirror_table.setCellWidget(row, 0, diam)
@@ -203,8 +201,7 @@ class OrderDialog(QDialog):
             diam = self.mirror_table.cellWidget(row, 0).value()
             thickness = self.mirror_table.cellWidget(row, 1).value() or None
             spec = self.mirror_table.cellWidget(row, 2).text().strip()
-            blank_val = self.mirror_table.cellWidget(row, 3).value()
-            blank_number = str(blank_val) if blank_val > 0 else None
+            blank_number = self.mirror_table.cellWidget(row, 3).text().strip() or None
             coating = self.mirror_table.cellWidget(row, 4).currentText()
             status_combo: QComboBox = self.mirror_table.cellWidget(row, 5)
             status = status_combo.currentData()

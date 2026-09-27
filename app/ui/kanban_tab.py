@@ -1,7 +1,7 @@
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
     QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
-    QPushButton, QScrollArea, QSpinBox, QVBoxLayout, QWidget,
+    QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from app import models
@@ -113,12 +113,8 @@ class NewStockMirrorDialog(QDialog):
         self.thickness.setDecimals(1)
         self.thickness.setSuffix(" мм")
         self.spec = QLineEdit()
-        self.blank_number = QSpinBox()
-        self.blank_number.setRange(0, 999999)
-        self.blank_number.setSpecialValueText("(без №)")
-        suggested = models.next_blank_number()
-        if suggested:
-            self.blank_number.setValue(int(suggested))
+        self.blank_number = QLineEdit(models.next_blank_number())
+        self.blank_number.setPlaceholderText("(без №)")
         self.coating = QComboBox()
         self.coating.addItems(COATING_TYPES)
 
@@ -134,9 +130,8 @@ class NewStockMirrorDialog(QDialog):
         layout.addRow(buttons)
 
     def create(self):
-        bn = self.blank_number.value()
         models.add_mirror(
-            None, str(bn) if bn > 0 else None, self.diam.value(),
+            None, self.blank_number.text().strip() or None, self.diam.value(),
             self.spec.text().strip(), self.coating.currentText(),
             thickness_mm=self.thickness.value() or None,
         )
