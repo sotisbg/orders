@@ -76,6 +76,35 @@ def _nonblank_lines(text: str):
     return [l.strip() for l in (text or "").splitlines() if l.strip()]
 
 
+COLOR_TO_STATUS = {
+    "YELLOW": "blank_ordered",
+    "GRAY_50": "hollowed",
+    "GRAY_25": "hollowed",
+    "PINK": "ground",
+    "BLUE": "figured_waiting_send",
+    "TURQUOISE": "figured_sent",
+    "TEAL": "ready_waiting_ship",
+    "BRIGHT_GREEN": "shipped_done",
+}
+
+
+def _paragraph_status(paragraph) -> str:
+    """Статусът на огледалото в стария файл е кодиран като highlight цвят
+    върху диаметър/f-спецификацията в клетка 'вид' (виж легендата в самия
+    документ). Липса на цвят = 'Няма поръчана заготовка'."""
+    for run in paragraph.runs:
+        if not run.text.strip():
+            continue
+        hl = run.font.highlight_color
+        if hl is None:
+            continue
+        name = str(hl).split(" (")[0]
+        status = COLOR_TO_STATUS.get(name)
+        if status:
+            return status
+    return "no_blank"
+
+
 def _parse_blank_field(blank_lines):
     """Заготовъчните номера могат да са разделени по ред или със запетая,
     примесени с бележки като 'двойно покритие'. Разделя ги на числа + бележки."""
@@ -127,6 +156,8 @@ def import_from_docx(path: str) -> dict:
         client_raw, brој, vid, n_col, req_date, client_req, invoice_col, deadline = (
             cells + [""] * 8
         )[:8]
+        vid_cell = rows[ri].cells[2]
+        vid_paragraphs = [p for p in vid_cell.paragraphs if p.text.strip()]
 
         client_lines = [l.strip() for l in client_raw.splitlines() if l.strip()]
         if not client_lines:
@@ -178,13 +209,14 @@ def import_from_docx(path: str) -> dict:
         summary["orders"] += 1
 
         count_lines = _nonblank_lines(brој)
-        spec_lines = _nonblank_lines(vid)
+        spec_lines = [p.text.strip() for p in vid_paragraphs]
         blank_lines = _nonblank_lines(n_col)
         core_spec_lines = [l for l in spec_lines if DIAM_SPEC_RE.match(l)]
 
         if len(core_spec_lines) > 1 and len(core_spec_lines) == len(spec_lines):
             # няколко различни огледала (различни диаметри/спецификации) на
-            # един ред от поръчката - всеки със собствен брой и заготовка(и)
+            # един ред от поръчката - всеки със собствен брой, заготовка(и)
+            # и (потенциално) собствен статус, взет от highlight цвета
             for i2, spec in enumerate(spec_lines):
                 count_s = count_lines[i2] if i2 < len(count_lines) else "1"
                 try:
@@ -194,23 +226,30 @@ def import_from_docx(path: str) -> dict:
                 blank_group = blank_lines[i2] if i2 < len(blank_lines) else ""
                 blank_numbers = [b.strip() for b in blank_group.split(",") if b.strip().isdigit()]
                 diameter = _parse_diameter(spec)
+                status = _paragraph_status(vid_paragraphs[i2])
                 for k in range(max(count, 1)):
                     bn = int(blank_numbers[k]) if k < len(blank_numbers) else None
-                    models.add_mirror(order_id, bn, diameter, spec, "")
+                    models.add_mirror(order_id, bn, diameter, spec, "", status=status)
                     summary["mirrors"] += 1
         else:
-            # едно огледало (или няколко еднакви) с описание на няколко реда
+            # едно огледало (или няколко еднакви) с описание на няколко реда;
+            # статусът се взима от реда, съдържащ диаметър+f спецификацията
             try:
                 count = int(count_lines[0]) if count_lines else 1
             except ValueError:
                 count = 1
             spec = ", ".join(spec_lines)
             diameter = _parse_diameter(spec)
+            status = "no_blank"
+            for p, line in zip(vid_paragraphs, spec_lines):
+                if DIAM_SPEC_RE.match(line):
+                    status = _paragraph_status(p)
+                    break
             blank_numbers, note_bits = _parse_blank_field(blank_lines)
             coating_note = "; ".join(note_bits)
             for k in range(max(count, 1)):
                 bn = int(blank_numbers[k]) if k < len(blank_numbers) else None
-                models.add_mirror(order_id, bn, diameter, spec, "", notes=coating_note)
+                models.add_mirror(order_id, bn, diameter, spec, "", status=status, notes=coating_note)
                 summary["mirrors"] += 1
 
     # ---- склад на заготовки ----

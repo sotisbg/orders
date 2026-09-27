@@ -29,6 +29,16 @@ class MirrorCard(QFrame):
         client.setStyleSheet("color: #555;")
         layout.addWidget(title)
         layout.addWidget(client)
+
+        status = mirror["status"]
+        status_badge = QLabel(STATUS_LABELS[status])
+        status_badge.setWordWrap(True)
+        status_badge.setStyleSheet(
+            f"background: {STATUS_COLORS[status]}; color: #000; padding: 2px 6px;"
+            "border-radius: 3px; font-size: 11px; font-weight: bold;"
+        )
+        layout.addWidget(status_badge)
+
         if mirror["coating_type"]:
             layout.addWidget(QLabel(f"Покритие: {mirror['coating_type']}"))
 

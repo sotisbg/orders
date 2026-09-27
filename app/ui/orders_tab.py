@@ -1,3 +1,4 @@
+from collections import Counter
 from datetime import date
 
 from PySide6.QtCore import Qt
@@ -67,23 +68,18 @@ class OrdersTab(QWidget):
         for r, o in enumerate(rows):
             od = o["order"]
             mirrors = o["mirrors"]
-            diameters = ", ".join(sorted({f"{m['diameter_mm']:g}" for m in mirrors if m["diameter_mm"]}))
+            diam_counts = Counter(m["diameter_mm"] for m in mirrors if m["diameter_mm"])
+            diameters = ", ".join(
+                f"{n}×{d:g}мм" if n > 1 else f"{d:g}мм"
+                for d, n in sorted(diam_counts.items())
+            )
             done = sum(1 for m in mirrors if m["status"] == "shipped_done")
             cancelled = sum(1 for m in mirrors if m["status"] == "cancelled")
             active = len(mirrors) - cancelled
             progress = f"{done}/{active}" if active else "-"
 
-            values = [
-                str(od["id"]), od["client_name"], od["client_country"] or "",
-                diameters, progress, od["order_date"] or "", od["deadline_date"] or "",
-                od["payment_status"] or "", (od["notes"] or "").replace("\n", " | "),
-            ]
-            for c, val in enumerate(values):
-                item = QTableWidgetItem(val)
-                item.setData(Qt.UserRole, od["id"])
-                self.table.setItem(r, c, item)
-
             row_color = None
+            deadline_text = od["deadline_date"] or ""
             deadline = od["deadline_date"]
             if deadline:
                 try:
@@ -91,12 +87,26 @@ class OrdersTab(QWidget):
                     dl = date(y, m_, d_)
                     if dl < today and active > done:
                         row_color = OVERDUE_COLOR
+                        deadline_text = f"⚠ {deadline_text} (просрочено)"
                     elif (dl - today).days <= 14 and active > done:
                         row_color = DUE_SOON_COLOR
+                        deadline_text = f"{deadline_text} (наближава)"
                 except ValueError:
                     pass
-            if row_color is None and "неплатено" in (od["payment_status"] or "").lower():
+            payment_text = od["payment_status"] or ""
+            if row_color is None and "неплатено" in payment_text.lower():
                 row_color = UNPAID_COLOR
+                payment_text = f"⚠ {payment_text}"
+
+            values = [
+                str(od["id"]), od["client_name"], od["client_country"] or "",
+                diameters, progress, od["order_date"] or "", deadline_text,
+                payment_text, (od["notes"] or "").replace("\n", " | "),
+            ]
+            for c, val in enumerate(values):
+                item = QTableWidgetItem(val)
+                item.setData(Qt.UserRole, od["id"])
+                self.table.setItem(r, c, item)
 
             if row_color:
                 for c in range(len(COLS)):
