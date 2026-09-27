@@ -15,11 +15,14 @@ class EditSupplierDialog(QDialog):
         super().__init__(parent)
         self.supplier_id = supplier_id
         self.setWindowTitle("Доставчик")
+        self.setMinimumWidth(420)
         layout = QFormLayout(self)
 
         self.name_edit = QLineEdit(name)
         self.contact_edit = QLineEdit(contact)
         self.notes_edit = QLineEdit(notes)
+        for field in (self.name_edit, self.contact_edit, self.notes_edit):
+            field.setMinimumWidth(260)
 
         layout.addRow("Име:", self.name_edit)
         layout.addRow("Контакт:", self.contact_edit)

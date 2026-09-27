@@ -20,6 +20,7 @@ class EditStockDialog(QDialog):
         super().__init__(parent)
         self.stock_id = stock["id"] if stock else None
         self.setWindowTitle("Склад" if stock is None else f"Склад - {stock['diameter_mm']:g} мм")
+        self.setMinimumWidth(420)
         layout = QFormLayout(self)
 
         self.diameter = QDoubleSpinBox()
@@ -40,6 +41,9 @@ class EditStockDialog(QDialog):
         for s in models.list_suppliers():
             self.supplier.addItem(s["name"], s["id"])
         self.notes = QLineEdit()
+        for field in (self.diameter, self.thickness, self.spare, self.ordered,
+                      self.supplier, self.notes):
+            field.setMinimumWidth(260)
 
         if stock is not None:
             self.diameter.setValue(stock["diameter_mm"] or 0)

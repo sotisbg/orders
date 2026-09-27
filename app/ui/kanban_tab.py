@@ -103,6 +103,7 @@ class NewStockMirrorDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Ново огледало на склад")
+        self.setMinimumWidth(420)
         layout = QFormLayout(self)
 
         self.diam = QDoubleSpinBox()
@@ -118,6 +119,8 @@ class NewStockMirrorDialog(QDialog):
         self.blank_number.setPlaceholderText("(без №)")
         self.coating = QComboBox()
         self.coating.addItems(COATING_TYPES)
+        for field in (self.diam, self.thickness, self.spec, self.blank_number, self.coating):
+            field.setMinimumWidth(260)
 
         layout.addRow("Диаметър:", self.diam)
         layout.addRow("Дебелина:", self.thickness)

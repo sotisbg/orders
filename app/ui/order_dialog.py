@@ -21,6 +21,7 @@ class OrderDialog(QDialog):
         self._mirror_rows_to_delete = []
         self._next_suggested_blank = None
         self._clients_by_name = {}
+        self.resize(900, 650)
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
@@ -45,6 +46,9 @@ class OrderDialog(QDialog):
         self.payment_combo.addItems(PAYMENT_STATUSES)
         self.notes_edit = QPlainTextEdit()
         self.notes_edit.setFixedHeight(70)
+        for field in (self.order_number_edit, self.client_combo, self.country_edit,
+                      self.invoice_number_edit, self.invoice_amount_edit, self.payment_combo):
+            field.setMinimumWidth(300)
 
         order_date_row = QHBoxLayout()
         order_date_row.addWidget(self.order_date_edit)

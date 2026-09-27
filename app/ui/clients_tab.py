@@ -15,11 +15,14 @@ class EditClientDialog(QDialog):
         super().__init__(parent)
         self.client_id = client_id
         self.setWindowTitle("Клиент")
+        self.setMinimumWidth(420)
         layout = QFormLayout(self)
 
         self.name_edit = QLineEdit(name)
         self.country_edit = QLineEdit(country)
         self.contact_edit = QLineEdit(contact)
+        for field in (self.name_edit, self.country_edit, self.contact_edit):
+            field.setMinimumWidth(260)
 
         layout.addRow("Име:", self.name_edit)
         layout.addRow("Държава:", self.country_edit)
