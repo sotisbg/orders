@@ -1,11 +1,14 @@
-from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
-    QVBoxLayout, QWidget,
+    QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout,
+    QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
+    QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
 from app import models
-from app.statuses import STATUS_COLORS, STATUS_LABELS, STATUS_ORDER, next_status, prev_status
+from app.statuses import (
+    COATING_TYPES, STATUS_COLORS, STATUS_LABELS, STATUS_LABELS_LONG,
+    STATUS_ORDER, next_status, prev_status,
+)
 
 VISIBLE_STATUSES = [s for s in STATUS_ORDER if s != "cancelled"]
 
@@ -25,13 +28,26 @@ class MirrorCard(QFrame):
         diam = f"{mirror['diameter_mm']:g} мм" if mirror["diameter_mm"] else "?"
         blank = mirror["blank_number"] or "—"
         title = QLabel(f"<b>{diam}</b>  ·  заготовка №{blank}")
-        client = QLabel(f"{mirror['client_name']}  (поръчка №{mirror['order_id']})")
-        client.setStyleSheet("color: #555;")
         layout.addWidget(title)
-        layout.addWidget(client)
+
+        if mirror["thickness_mm"]:
+            layout.addWidget(QLabel(f"Дебелина: {mirror['thickness_mm']:g} мм"))
+
+        if mirror["order_id"]:
+            client = QLabel(f"{mirror['client_name']}  (поръчка №{mirror['order_id']})")
+            client.setStyleSheet("color: #555;")
+            layout.addWidget(client)
+        else:
+            stock_label = QLabel("На склад (без поръчка)")
+            stock_label.setStyleSheet("color: #a05a00; font-style: italic;")
+            layout.addWidget(stock_label)
+            assign_btn = QPushButton("Задели за поръчка №…")
+            assign_btn.clicked.connect(self._assign_to_order)
+            layout.addWidget(assign_btn)
 
         status = mirror["status"]
         status_badge = QLabel(STATUS_LABELS[status])
+        status_badge.setToolTip(STATUS_LABELS_LONG[status])
         status_badge.setWordWrap(True)
         status_badge.setStyleSheet(
             f"background: {STATUS_COLORS[status]}; color: #000; padding: 2px 6px;"
@@ -66,11 +82,72 @@ class MirrorCard(QFrame):
         models.set_mirror_status(self.mirror["id"], new_status)
         self.on_changed()
 
+    def _assign_to_order(self):
+        order_id, ok = QInputDialog.getInt(
+            self, "Заделяне за поръчка", "№ на поръчка:", 0, 0, 999999, 1
+        )
+        if not ok:
+            return
+        if not models.order_id_exists(order_id):
+            QMessageBox.warning(self, "Грешка", f"Няма поръчка № {order_id}.")
+            return
+        models.assign_mirror_to_order(self.mirror["id"], order_id)
+        self.on_changed()
+
+
+class NewStockMirrorDialog(QDialog):
+    """Добавяне на огледало 'на склад', без поръчка - за спекулативна
+    (предварителна) изработка на бланки преди да има конкретен клиент."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Ново огледало на склад")
+        layout = QFormLayout(self)
+
+        self.diam = QDoubleSpinBox()
+        self.diam.setRange(0, 2000)
+        self.diam.setDecimals(0)
+        self.diam.setSuffix(" мм")
+        self.thickness = QDoubleSpinBox()
+        self.thickness.setRange(0, 200)
+        self.thickness.setDecimals(1)
+        self.thickness.setSuffix(" мм")
+        self.spec = QLineEdit()
+        self.blank_number = QLineEdit(models.next_blank_number())
+        self.coating = QComboBox()
+        self.coating.addItems(COATING_TYPES)
+
+        layout.addRow("Диаметър:", self.diam)
+        layout.addRow("Дебелина:", self.thickness)
+        layout.addRow("Спецификация:", self.spec)
+        layout.addRow("Заготовка №:", self.blank_number)
+        layout.addRow("Покритие:", self.coating)
+
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addRow(buttons)
+
+    def create(self):
+        models.add_mirror(
+            None, self.blank_number.text().strip() or None, self.diam.value(),
+            self.spec.text().strip(), self.coating.currentText(),
+            thickness_mm=self.thickness.value() or None,
+        )
+
 
 class KanbanTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         outer = QVBoxLayout(self)
+
+        toolbar = QHBoxLayout()
+        add_btn = QPushButton("+ Ново огледало на склад")
+        add_btn.clicked.connect(self.add_stock_mirror)
+        toolbar.addWidget(add_btn)
+        toolbar.addStretch()
+        outer.addLayout(toolbar)
+
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         outer.addWidget(scroll)
@@ -83,6 +160,7 @@ class KanbanTab(QWidget):
         for status in VISIBLE_STATUSES:
             col = QVBoxLayout()
             header = QLabel(STATUS_LABELS[status])
+            header.setToolTip(STATUS_LABELS_LONG[status])
             header.setWordWrap(True)
             header.setStyleSheet(
                 f"background: {STATUS_COLORS[status]}; padding: 6px; border-radius: 4px; font-weight: bold;"
@@ -105,6 +183,12 @@ class KanbanTab(QWidget):
             self.columns[status] = cards_layout
 
         self.refresh()
+
+    def add_stock_mirror(self):
+        dlg = NewStockMirrorDialog(self)
+        if dlg.exec():
+            dlg.create()
+            self.refresh()
 
     def refresh(self):
         buckets = models.list_mirrors_by_status()

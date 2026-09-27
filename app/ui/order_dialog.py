@@ -10,13 +10,15 @@ from app import models
 from app.statuses import COATING_TYPES, PAYMENT_STATUSES, STATUS_LABELS, STATUS_ORDER
 
 
-MIRROR_COLS = ["Брой", "Диаметър (мм)", "Спецификация", "Заготовка №", "Покритие", "Статус", "Бележки"]
+MIRROR_COLS = ["Брой", "Диаметър (мм)", "Дебелина (мм)", "Спецификация",
+               "Заготовка №", "Покритие", "Статус", "Бележки"]
 
 
 class OrderDialog(QDialog):
     def __init__(self, parent=None, order_id: int | None = None):
         super().__init__(parent)
         self.order_id = order_id
+        self._original_order_id = order_id
         self.setWindowTitle("Поръчка" if order_id is None else f"Поръчка № {order_id}")
         self.resize(760, 560)
         self._mirror_rows_to_delete = []
@@ -24,6 +26,9 @@ class OrderDialog(QDialog):
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
+        self.order_number_edit = QSpinBox()
+        self.order_number_edit.setRange(1, 999999)
+        self.order_number_edit.setValue(order_id if order_id is not None else models.next_order_id())
         self.client_edit = QLineEdit()
         self.country_edit = QLineEdit()
         self.order_date_edit = QDateEdit(calendarPopup=True)
@@ -38,6 +43,7 @@ class OrderDialog(QDialog):
         self.notes_edit = QPlainTextEdit()
         self.notes_edit.setFixedHeight(70)
 
+        form.addRow("№ на поръчка:", self.order_number_edit)
         form.addRow("Клиент:", self.client_edit)
         form.addRow("Държава:", self.country_edit)
         form.addRow("Дата на заявка:", self.order_date_edit)
@@ -51,7 +57,7 @@ class OrderDialog(QDialog):
         layout.addWidget(QLabel("Огледала в тази поръчка:"))
         self.mirror_table = QTableWidget(0, len(MIRROR_COLS))
         self.mirror_table.setHorizontalHeaderLabels(MIRROR_COLS)
-        self.mirror_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.mirror_table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         layout.addWidget(self.mirror_table)
 
         mirror_btns = QHBoxLayout()
@@ -100,10 +106,13 @@ class OrderDialog(QDialog):
         diam.setRange(0, 2000)
         diam.setDecimals(0)
         diam.setSuffix(" мм")
+        thickness = QDoubleSpinBox()
+        thickness.setRange(0, 200)
+        thickness.setDecimals(1)
+        thickness.setSuffix(" мм")
         spec = QLineEdit()
-        blank = QSpinBox()
-        blank.setRange(0, 999999)
-        blank.setSpecialValueText("(без №)")
+        blank = QLineEdit()
+        blank.setPlaceholderText("(без №)")
         coating = QComboBox()
         coating.addItems(COATING_TYPES)
         status = QComboBox()
@@ -113,8 +122,9 @@ class OrderDialog(QDialog):
 
         if mirror is not None:
             diam.setValue(mirror["diameter_mm"] or 0)
+            thickness.setValue(mirror["thickness_mm"] or 0)
             spec.setText(mirror["spec_text"] or "")
-            blank.setValue(mirror["blank_number"] or 0)
+            blank.setText(mirror["blank_number"] or "")
             coating.setCurrentText(mirror["coating_type"] or "")
             idx = status.findData(mirror["status"])
             status.setCurrentIndex(max(idx, 0))
@@ -124,14 +134,16 @@ class OrderDialog(QDialog):
             count.setToolTip("Вече създадено огледало - представлява точно едно.")
         else:
             row_id = None
+            blank.setText(models.next_blank_number())
 
         self.mirror_table.setCellWidget(row, 0, count)
         self.mirror_table.setCellWidget(row, 1, diam)
-        self.mirror_table.setCellWidget(row, 2, spec)
-        self.mirror_table.setCellWidget(row, 3, blank)
-        self.mirror_table.setCellWidget(row, 4, coating)
-        self.mirror_table.setCellWidget(row, 5, status)
-        self.mirror_table.setCellWidget(row, 6, notes)
+        self.mirror_table.setCellWidget(row, 2, thickness)
+        self.mirror_table.setCellWidget(row, 3, spec)
+        self.mirror_table.setCellWidget(row, 4, blank)
+        self.mirror_table.setCellWidget(row, 5, coating)
+        self.mirror_table.setCellWidget(row, 6, status)
+        self.mirror_table.setCellWidget(row, 7, notes)
         item = QTableWidgetItem()
         item.setData(Qt.UserRole, row_id)
         self.mirror_table.setVerticalHeaderItem(row, item)
@@ -153,6 +165,16 @@ class OrderDialog(QDialog):
             return
         client_id = models.find_or_create_client(client_name, self.country_edit.text().strip())
 
+        new_order_number = self.order_number_edit.value()
+        if (self._original_order_id is not None
+                and new_order_number != self._original_order_id
+                and models.order_id_exists(new_order_number)):
+            QMessageBox.warning(
+                self, "Грешка",
+                f"Вече има поръчка № {new_order_number}. Избери друг номер.",
+            )
+            return
+
         order_date = self.order_date_edit.date().toString("yyyy-MM-dd")
         deadline_date = self.deadline_edit.date().toString("yyyy-MM-dd")
         invoice_number = self.invoice_number_edit.text().strip()
@@ -162,7 +184,7 @@ class OrderDialog(QDialog):
 
         if self.order_id is None:
             self.order_id = models.create_order(
-                None, client_id, order_date, deadline_date,
+                new_order_number, client_id, order_date, deadline_date,
                 invoice_number, invoice_amount, payment_status, notes,
             )
         else:
@@ -170,6 +192,9 @@ class OrderDialog(QDialog):
                 self.order_id, client_id, order_date, deadline_date,
                 invoice_number, invoice_amount, payment_status, notes,
             )
+            if new_order_number != self._original_order_id:
+                models.change_order_id(self.order_id, new_order_number)
+                self.order_id = new_order_number
 
         for row_id in self._mirror_rows_to_delete:
             models.delete_mirror(row_id)
@@ -177,26 +202,28 @@ class OrderDialog(QDialog):
         for row in range(self.mirror_table.rowCount()):
             count = self.mirror_table.cellWidget(row, 0).value()
             diam = self.mirror_table.cellWidget(row, 1).value()
-            spec = self.mirror_table.cellWidget(row, 2).text().strip()
-            blank_val = self.mirror_table.cellWidget(row, 3).value()
-            blank_number = blank_val if blank_val > 0 else None
-            coating = self.mirror_table.cellWidget(row, 4).currentText()
-            status_combo: QComboBox = self.mirror_table.cellWidget(row, 5)
+            thickness = self.mirror_table.cellWidget(row, 2).value() or None
+            spec = self.mirror_table.cellWidget(row, 3).text().strip()
+            blank_number = self.mirror_table.cellWidget(row, 4).text().strip() or None
+            coating = self.mirror_table.cellWidget(row, 5).currentText()
+            status_combo: QComboBox = self.mirror_table.cellWidget(row, 6)
             status = status_combo.currentData()
-            row_notes = self.mirror_table.cellWidget(row, 6).text().strip()
+            row_notes = self.mirror_table.cellWidget(row, 7).text().strip()
             header_item = self.mirror_table.verticalHeaderItem(row)
             row_id = header_item.data(Qt.UserRole) if header_item else None
 
             if row_id:
-                models.update_mirror(row_id, blank_number, diam, spec, coating, row_notes)
+                models.update_mirror(row_id, blank_number, diam, spec, coating, row_notes, thickness)
                 models.set_mirror_status(row_id, status)
             elif count <= 1:
-                models.add_mirror(self.order_id, blank_number, diam, spec, coating, status, row_notes)
+                models.add_mirror(self.order_id, blank_number, diam, spec, coating, status,
+                                   row_notes, thickness)
             else:
                 # няколко еднакви огледала наведнъж - заготовъчен № не може да
                 # се сподели между тях, затова остава непопълнен за всяко
                 for _ in range(count):
-                    models.add_mirror(self.order_id, None, diam, spec, coating, status, row_notes)
+                    models.add_mirror(self.order_id, None, diam, spec, coating, status,
+                                       row_notes, thickness)
 
         self.accept()
 

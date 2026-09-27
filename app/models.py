@@ -1,5 +1,6 @@
 """CRUD достъп до данните. Всяка функция отваря и затваря собствена връзка,
 което е достатъчно бързо за еднопотребителско локално приложение."""
+import re
 from datetime import datetime
 from typing import Optional
 
@@ -30,7 +31,79 @@ def find_or_create_client(name: str, country: str = "") -> int:
 def list_clients():
     conn = db.connect()
     try:
-        return conn.execute("SELECT * FROM clients ORDER BY name").fetchall()
+        rows = conn.execute("SELECT * FROM clients ORDER BY name").fetchall()
+        result = []
+        for c in rows:
+            n = conn.execute(
+                "SELECT COUNT(*) AS n FROM orders WHERE client_id=?", (c["id"],)
+            ).fetchone()["n"]
+            result.append({"client": c, "order_count": n})
+        return result
+    finally:
+        conn.close()
+
+
+def update_client(client_id: int, name: str, country: str, contact: str) -> None:
+    conn = db.connect()
+    try:
+        conn.execute(
+            "UPDATE clients SET name=?, country=?, contact=? WHERE id=?",
+            (name, country, contact, client_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def delete_client(client_id: int) -> None:
+    conn = db.connect()
+    try:
+        conn.execute("DELETE FROM clients WHERE id=?", (client_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# ---------- suppliers ----------
+
+def list_suppliers():
+    conn = db.connect()
+    try:
+        return conn.execute("SELECT * FROM suppliers ORDER BY name").fetchall()
+    finally:
+        conn.close()
+
+
+def create_supplier(name: str, contact: str = "", notes: str = "") -> int:
+    conn = db.connect()
+    try:
+        cur = conn.execute(
+            "INSERT INTO suppliers (name, contact, notes) VALUES (?, ?, ?)",
+            (name, contact, notes),
+        )
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def update_supplier(supplier_id: int, name: str, contact: str, notes: str) -> None:
+    conn = db.connect()
+    try:
+        conn.execute(
+            "UPDATE suppliers SET name=?, contact=?, notes=? WHERE id=?",
+            (name, contact, notes, supplier_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def delete_supplier(supplier_id: int) -> None:
+    conn = db.connect()
+    try:
+        conn.execute("DELETE FROM suppliers WHERE id=?", (supplier_id,))
+        conn.commit()
     finally:
         conn.close()
 
@@ -85,6 +158,35 @@ def update_order(order_id: int, client_id: int, order_date: str,
         conn.close()
 
 
+def order_id_exists(order_id: int) -> bool:
+    conn = db.connect()
+    try:
+        return conn.execute(
+            "SELECT 1 FROM orders WHERE id=?", (order_id,)
+        ).fetchone() is not None
+    finally:
+        conn.close()
+
+
+def change_order_id(old_id: int, new_id: int) -> None:
+    """Пренаписва номера на поръчка (и всички огледала, сочещи към нея).
+    Foreign key checks се изключват само за тази връзка/транзакция, докато
+    двете таблици се обновят заедно, после се проверява, че няма счупени
+    връзки, преди да се потвърди."""
+    conn = db.connect()
+    try:
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute("UPDATE orders SET id=? WHERE id=?", (new_id, old_id))
+        conn.execute("UPDATE mirrors SET order_id=? WHERE order_id=?", (new_id, old_id))
+        broken = conn.execute("PRAGMA foreign_key_check").fetchall()
+        if broken:
+            conn.rollback()
+            raise RuntimeError(f"Преномерирането би нарушило връзки: {broken}")
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def delete_order(order_id: int) -> None:
     conn = db.connect()
     try:
@@ -133,41 +235,50 @@ def get_order(order_id: int):
 
 # ---------- mirrors ----------
 
-def next_blank_number() -> int:
+def next_blank_number() -> str:
+    """Предложение за следващ номер на заготовка - последният ЧИСЛОВ номер
+    + 1, като нечислови/текстови стойности в базата се пренебрегват."""
     conn = db.connect()
     try:
-        row = conn.execute("SELECT MAX(blank_number) AS m FROM mirrors").fetchone()
-        return (row["m"] or 2630) + 1
+        rows = conn.execute(
+            "SELECT blank_number FROM mirrors WHERE blank_number IS NOT NULL"
+        ).fetchall()
+        numeric = [int(r["blank_number"]) for r in rows
+                   if str(r["blank_number"]).strip().isdigit()]
+        return str(max(numeric) + 1) if numeric else ""
     finally:
         conn.close()
 
 
-def add_mirror(order_id: int, blank_number: Optional[int], diameter_mm: float,
+def add_mirror(order_id: Optional[int], blank_number: Optional[str], diameter_mm: float,
                 spec_text: str, coating_type: str, status: str = "no_blank",
-                notes: str = "") -> int:
+                notes: str = "", thickness_mm: Optional[float] = None) -> int:
     conn = db.connect()
     try:
-        conn.execute(
+        cur = conn.execute(
             """INSERT INTO mirrors
-               (order_id, blank_number, diameter_mm, spec_text, coating_type,
-                status, status_changed_at, notes)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-            (order_id, blank_number, diameter_mm, spec_text, coating_type,
-             status, datetime.now().isoformat(), notes),
+               (order_id, blank_number, diameter_mm, thickness_mm, spec_text,
+                coating_type, status, status_changed_at, notes)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (order_id, blank_number, diameter_mm, thickness_mm, spec_text,
+             coating_type, status, datetime.now().isoformat(), notes),
         )
         conn.commit()
+        return cur.lastrowid
     finally:
         conn.close()
 
 
-def update_mirror(mirror_id: int, blank_number: Optional[int], diameter_mm: float,
-                   spec_text: str, coating_type: str, notes: str) -> None:
+def update_mirror(mirror_id: int, blank_number: Optional[str], diameter_mm: float,
+                   spec_text: str, coating_type: str, notes: str,
+                   thickness_mm: Optional[float] = None) -> None:
     conn = db.connect()
     try:
         conn.execute(
-            """UPDATE mirrors SET blank_number=?, diameter_mm=?, spec_text=?,
-               coating_type=?, notes=? WHERE id=?""",
-            (blank_number, diameter_mm, spec_text, coating_type, notes, mirror_id),
+            """UPDATE mirrors SET blank_number=?, diameter_mm=?, thickness_mm=?,
+               spec_text=?, coating_type=?, notes=? WHERE id=?""",
+            (blank_number, diameter_mm, thickness_mm, spec_text, coating_type,
+             notes, mirror_id),
         )
         conn.commit()
     finally:
@@ -195,14 +306,23 @@ def set_mirror_status(mirror_id: int, status: str) -> None:
         conn.close()
 
 
+def assign_mirror_to_order(mirror_id: int, order_id: int) -> None:
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE mirrors SET order_id=? WHERE id=?", (order_id, mirror_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def list_mirrors_by_status():
     conn = db.connect()
     try:
         rows = conn.execute(
-            """SELECT m.*, o.id AS order_id, c.name AS client_name
+            """SELECT m.*, o.id AS order_ref, c.name AS client_name
                FROM mirrors m
-               JOIN orders o ON o.id = m.order_id
-               JOIN clients c ON c.id = o.client_id
+               LEFT JOIN orders o ON o.id = m.order_id
+               LEFT JOIN clients c ON c.id = o.client_id
                ORDER BY m.status_changed_at"""
         ).fetchall()
         buckets = {s: [] for s in STATUS_ORDER}

@@ -8,7 +8,15 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS clients (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
-    country TEXT
+    country TEXT,
+    contact TEXT
+);
+
+CREATE TABLE IF NOT EXISTS suppliers (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    contact TEXT,
+    notes TEXT
 );
 
 CREATE TABLE IF NOT EXISTS orders (
@@ -25,9 +33,10 @@ CREATE TABLE IF NOT EXISTS orders (
 
 CREATE TABLE IF NOT EXISTS mirrors (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    order_id INTEGER NOT NULL REFERENCES orders(id),
-    blank_number INTEGER,
+    order_id INTEGER REFERENCES orders(id),
+    blank_number TEXT,
     diameter_mm REAL,
+    thickness_mm REAL,
     spec_text TEXT,
     coating_type TEXT,
     status TEXT NOT NULL DEFAULT 'no_blank',
@@ -61,10 +70,63 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+def _column_names(conn, table) -> set:
+    return {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _migrate(conn) -> None:
+    tables = {row["name"] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'"
+    )}
+    if "clients" in tables and "contact" not in _column_names(conn, "clients"):
+        conn.execute("ALTER TABLE clients ADD COLUMN contact TEXT")
+
+    if "mirrors" in tables:
+        cols = _column_names(conn, "mirrors")
+        if "thickness_mm" not in cols:
+            conn.execute("ALTER TABLE mirrors ADD COLUMN thickness_mm REAL")
+
+        order_id_notnull = any(
+            row["name"] == "order_id" and row["notnull"]
+            for row in conn.execute("PRAGMA table_info(mirrors)")
+        )
+        blank_number_is_int = any(
+            row["name"] == "blank_number" and row["type"].upper() == "INTEGER"
+            for row in conn.execute("PRAGMA table_info(mirrors)")
+        )
+        if order_id_notnull or blank_number_is_int:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.executescript("""
+                CREATE TABLE mirrors_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_id INTEGER REFERENCES orders(id),
+                    blank_number TEXT,
+                    diameter_mm REAL,
+                    thickness_mm REAL,
+                    spec_text TEXT,
+                    coating_type TEXT,
+                    status TEXT NOT NULL DEFAULT 'no_blank',
+                    status_changed_at TEXT,
+                    notes TEXT
+                );
+                INSERT INTO mirrors_new
+                    (id, order_id, blank_number, diameter_mm, thickness_mm,
+                     spec_text, coating_type, status, status_changed_at, notes)
+                SELECT id, order_id, blank_number, diameter_mm, thickness_mm,
+                       spec_text, coating_type, status, status_changed_at, notes
+                FROM mirrors;
+                DROP TABLE mirrors;
+                ALTER TABLE mirrors_new RENAME TO mirrors;
+            """)
+            conn.execute("PRAGMA foreign_keys = ON")
+
+
 def init_db() -> None:
     conn = connect()
     try:
         conn.executescript(SCHEMA)
+        conn.commit()
+        _migrate(conn)
         conn.commit()
     finally:
         conn.close()

@@ -13,13 +13,25 @@ STATUS_ORDER = [
 ]
 
 STATUS_LABELS = {
+    "no_blank": "Няма бланка",
+    "blank_ordered": "Поръчана бланка",
+    "hollowed": "Вдълбано",
+    "ground": "Шлифоване",
+    "figured_waiting_send": "Фигурирано",
+    "figured_sent": "Очаквано",
+    "ready_waiting_ship": "Алуминизирано",
+    "shipped_done": "Приключено",
+    "cancelled": "Отказана",
+}
+
+STATUS_LABELS_LONG = {
     "no_blank": "Няма поръчана заготовка",
     "blank_ordered": "Заготовка поръчана, чака изработка",
     "hollowed": "Вдълбано, чака шлифоване",
     "ground": "Шлифовано, чака фигуриране",
     "figured_waiting_send": "Фигурирано, чака изпращане за алуминизация",
-    "figured_sent": "Изпратено за алуминизация",
-    "ready_waiting_ship": "Готово, чака изпращане до клиента",
+    "figured_sent": "Изпратено за алуминизация, очаква се връщане",
+    "ready_waiting_ship": "Алуминизирано, чака изпращане до клиента",
     "shipped_done": "Изпратено до клиента, приключено",
     "cancelled": "Отказана поръчка",
 }
