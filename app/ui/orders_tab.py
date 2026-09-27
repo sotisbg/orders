@@ -5,16 +5,44 @@ from datetime import date
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QHBoxLayout, QHeaderView, QLineEdit, QMessageBox,
-    QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QWidget,
 )
 
 from app import models
-from app.statuses import STATUS_LABELS
+from app.statuses import STATUS_COLORS, STATUS_LABELS, STATUS_ORDER
 from app.ui.order_dialog import OrderDialog
 
-COLS = ["№", "Клиент", "Държава", "Диаметри", "Прогрес", "Дата на\nзаявка",
-        "Краен\nсрок", "Плащане", "Бележки"]
+COLS = ["№", "Клиент", "Държава", "Диаметри", "Статуси на огледалата",
+        "Дата на\nзаявка", "Краен\nсрок", "Плащане", "Бележки"]
+
+
+def _status_chips_widget(mirrors, background=None):
+    """Малки цветни 'чипове' - по един за всеки статус, който има поне едно
+    огледало, показващи бройката - за да не се налага да отваряш поръчката,
+    за да разбереш какво е състоянието ѝ."""
+    counts = Counter(m["status"] for m in mirrors)
+    container = QWidget()
+    if background is not None:
+        container.setStyleSheet(f"background: {background.name()};")
+    row = QHBoxLayout(container)
+    row.setContentsMargins(4, 2, 4, 2)
+    row.setSpacing(3)
+    for status in STATUS_ORDER:
+        n = counts.get(status, 0)
+        if not n:
+            continue
+        chip = QLabel(str(n))
+        chip.setToolTip(STATUS_LABELS[status])
+        chip.setAlignment(Qt.AlignCenter)
+        chip.setStyleSheet(
+            f"background: {STATUS_COLORS[status]}; color: #000; padding: 1px 6px;"
+            "border-radius: 8px; font-size: 11px; font-weight: bold;"
+        )
+        row.addWidget(chip)
+    row.addStretch()
+    return container
 
 def _order_number_key(order_number: str):
     """Естествено подреждане: '110-2' застава до '110', не след цифрата 1."""
@@ -89,7 +117,6 @@ class OrdersTab(QWidget):
             done = sum(1 for m in mirrors if m["status"] == "shipped_done")
             cancelled = sum(1 for m in mirrors if m["status"] == "cancelled")
             active = len(mirrors) - cancelled
-            progress = f"{done}/{active}" if active else "-"
             completed = active > 0 and done == active
 
             row_color = None
@@ -116,7 +143,7 @@ class OrdersTab(QWidget):
 
             values = [
                 od["order_number"], od["client_name"], od["client_country"] or "",
-                diameters, progress, od["order_date"] or "", deadline_text,
+                diameters, "", od["order_date"] or "", deadline_text,
                 payment_text, (od["notes"] or "").replace("\n", " | "),
             ]
             for c, val in enumerate(values):
@@ -126,7 +153,9 @@ class OrdersTab(QWidget):
 
             if row_color:
                 for c in range(len(COLS)):
-                    self.table.item(r, c).setBackground(row_color)
+                    if c != 4:
+                        self.table.item(r, c).setBackground(row_color)
+            self.table.setCellWidget(r, 4, _status_chips_widget(mirrors, row_color))
         self.table.resizeColumnsToContents()
 
     def _selected_order_id(self):
