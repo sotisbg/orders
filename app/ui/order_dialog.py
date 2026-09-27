@@ -1,5 +1,4 @@
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QIntValidator
 from PySide6.QtWidgets import (
     QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
@@ -19,19 +18,18 @@ class OrderDialog(QDialog):
     def __init__(self, parent=None, order_id: int | None = None):
         super().__init__(parent)
         self.order_id = order_id
-        self._original_order_id = order_id
-        self.setWindowTitle("Поръчка" if order_id is None else f"Поръчка № {order_id}")
-        self.resize(760, 560)
         self._mirror_rows_to_delete = []
         self._next_suggested_blank = None
+        self._clients_by_name = {}
 
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
         self.order_number_edit = QLineEdit()
-        self.order_number_edit.setValidator(QIntValidator(1, 999999))
-        self.order_number_edit.setText(str(order_id if order_id is not None else models.next_order_id()))
-        self.client_edit = QLineEdit()
+        self.client_combo = QComboBox()
+        self.client_combo.setEditable(True)
+        self._load_clients()
+        self.client_combo.currentIndexChanged.connect(self._on_client_picked)
         self.country_edit = QLineEdit()
         self.order_date_edit = QDateEdit(calendarPopup=True)
         self.order_date_edit.setDisplayFormat("yyyy-MM-dd")
@@ -46,7 +44,7 @@ class OrderDialog(QDialog):
         self.notes_edit.setFixedHeight(70)
 
         form.addRow("№ на поръчка:", self.order_number_edit)
-        form.addRow("Клиент:", self.client_edit)
+        form.addRow("Клиент:", self.client_combo)
         form.addRow("Държава:", self.country_edit)
         form.addRow("Дата на заявка:", self.order_date_edit)
         form.addRow("Краен срок:", self.deadline_edit)
@@ -79,10 +77,30 @@ class OrderDialog(QDialog):
 
         if order_id is not None:
             self._load_existing(order_id)
+        else:
+            self.order_number_edit.setText(models.next_order_number())
+            self.setWindowTitle("Поръчка")
+
+    def _load_clients(self):
+        self.client_combo.clear()
+        self.client_combo.addItem("")
+        self._clients_by_name = {}
+        for entry in models.list_clients():
+            c = entry["client"]
+            self.client_combo.addItem(c["name"])
+            self._clients_by_name[c["name"]] = c
+
+    def _on_client_picked(self, index):
+        name = self.client_combo.currentText()
+        client = self._clients_by_name.get(name)
+        if client:
+            self.country_edit.setText(client["country"] or "")
 
     def _load_existing(self, order_id: int):
         order, mirrors = models.get_order(order_id)
-        self.client_edit.setText(order["client_name"])
+        self.setWindowTitle(f"Поръчка № {order['order_number']}")
+        self.order_number_edit.setText(order["order_number"])
+        self.client_combo.setCurrentText(order["client_name"])
         self.country_edit.setText(order["client_country"] or "")
         if order["order_date"]:
             self.order_date_edit.setDate(_qdate(order["order_date"]))
@@ -158,23 +176,21 @@ class OrderDialog(QDialog):
         self.mirror_table.removeRow(row)
 
     def save(self):
-        client_name = self.client_edit.text().strip()
+        client_name = self.client_combo.currentText().strip()
         if not client_name:
             QMessageBox.warning(self, "Грешка", "Въведете име на клиент.")
             return
         client_id = models.find_or_create_client(client_name, self.country_edit.text().strip())
 
-        try:
-            new_order_number = int(self.order_number_edit.text().strip())
-        except ValueError:
-            QMessageBox.warning(self, "Грешка", "№ на поръчка трябва да е число.")
+        order_number = self.order_number_edit.text().strip()
+        if not order_number:
+            QMessageBox.warning(self, "Грешка", "Въведете № на поръчка.")
             return
-        if (self._original_order_id is not None
-                and new_order_number != self._original_order_id
-                and models.order_id_exists(new_order_number)):
+        existing_id = models.find_order_by_number(order_number)
+        if existing_id is not None and existing_id != self.order_id:
             QMessageBox.warning(
                 self, "Грешка",
-                f"Вече има поръчка № {new_order_number}. Избери друг номер.",
+                f"Вече има поръчка с № {order_number}. Избери друг номер.",
             )
             return
 
@@ -187,17 +203,14 @@ class OrderDialog(QDialog):
 
         if self.order_id is None:
             self.order_id = models.create_order(
-                new_order_number, client_id, order_date, deadline_date,
+                order_number, client_id, order_date, deadline_date,
                 invoice_number, invoice_amount, payment_status, notes,
             )
         else:
             models.update_order(
-                self.order_id, client_id, order_date, deadline_date,
+                self.order_id, order_number, client_id, order_date, deadline_date,
                 invoice_number, invoice_amount, payment_status, notes,
             )
-            if new_order_number != self._original_order_id:
-                models.change_order_id(self.order_id, new_order_number)
-                self.order_id = new_order_number
 
         for row_id in self._mirror_rows_to_delete:
             models.delete_mirror(row_id)

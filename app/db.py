@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS suppliers (
 
 CREATE TABLE IF NOT EXISTS orders (
     id INTEGER PRIMARY KEY,
+    order_number TEXT NOT NULL,
     client_id INTEGER NOT NULL REFERENCES clients(id),
     order_date TEXT,
     deadline_date TEXT,
@@ -45,9 +46,14 @@ CREATE TABLE IF NOT EXISTS mirrors (
 );
 
 CREATE TABLE IF NOT EXISTS stock (
-    diameter_mm REAL PRIMARY KEY,
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    diameter_mm REAL NOT NULL,
+    thickness_mm REAL NOT NULL DEFAULT 0,
     spare_count INTEGER NOT NULL DEFAULT 0,
-    ordered_count INTEGER NOT NULL DEFAULT 0
+    ordered_count INTEGER NOT NULL DEFAULT 0,
+    supplier_id INTEGER REFERENCES suppliers(id),
+    notes TEXT,
+    UNIQUE(diameter_mm, thickness_mm)
 );
 """
 
@@ -80,6 +86,10 @@ def _migrate(conn) -> None:
     )}
     if "clients" in tables and "contact" not in _column_names(conn, "clients"):
         conn.execute("ALTER TABLE clients ADD COLUMN contact TEXT")
+
+    if "orders" in tables and "order_number" not in _column_names(conn, "orders"):
+        conn.execute("ALTER TABLE orders ADD COLUMN order_number TEXT")
+        conn.execute("UPDATE orders SET order_number = CAST(id AS TEXT) WHERE order_number IS NULL")
 
     if "mirrors" in tables:
         cols = _column_names(conn, "mirrors")
@@ -117,6 +127,28 @@ def _migrate(conn) -> None:
                 FROM mirrors;
                 DROP TABLE mirrors;
                 ALTER TABLE mirrors_new RENAME TO mirrors;
+            """)
+            conn.execute("PRAGMA foreign_keys = ON")
+
+    if "stock" in tables:
+        cols = _column_names(conn, "stock")
+        if "id" not in cols:
+            conn.execute("PRAGMA foreign_keys = OFF")
+            conn.executescript("""
+                CREATE TABLE stock_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    diameter_mm REAL NOT NULL,
+                    thickness_mm REAL NOT NULL DEFAULT 0,
+                    spare_count INTEGER NOT NULL DEFAULT 0,
+                    ordered_count INTEGER NOT NULL DEFAULT 0,
+                    supplier_id INTEGER REFERENCES suppliers(id),
+                    notes TEXT,
+                    UNIQUE(diameter_mm, thickness_mm)
+                );
+                INSERT INTO stock_new (diameter_mm, thickness_mm, spare_count, ordered_count)
+                SELECT diameter_mm, 0, spare_count, ordered_count FROM stock;
+                DROP TABLE stock;
+                ALTER TABLE stock_new RENAME TO stock;
             """)
             conn.execute("PRAGMA foreign_keys = ON")
 

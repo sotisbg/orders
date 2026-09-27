@@ -14,7 +14,7 @@ STATUS_ORDER = [
 
 STATUS_LABELS = {
     "no_blank": "Няма бланка",
-    "blank_ordered": "Поръчана бланка",
+    "blank_ordered": "Поръчана",
     "hollowed": "Вдълбано",
     "ground": "Шлифовано",
     "figured_waiting_send": "Фигурирано",

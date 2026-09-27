@@ -186,11 +186,11 @@ def import_from_docx(path: str) -> dict:
         raw_order_id = invoice_col.strip()
         legacy_label = ""
         if raw_order_id.isdigit():
-            order_id = int(raw_order_id)
+            order_number = raw_order_id
         else:
             if raw_order_id:
                 legacy_label = raw_order_id
-            order_id = next_auto_id
+            order_number = str(next_auto_id)
             next_auto_id += 1
 
         notes_parts = []
@@ -203,7 +203,7 @@ def import_from_docx(path: str) -> dict:
         notes = "\n".join(notes_parts)
 
         order_id = models.create_order(
-            order_id, client_id, order_date, deadline_date,
+            order_number, client_id, order_date, deadline_date,
             invoice_number, invoice_amount, payment_status, notes,
         )
         summary["orders"] += 1

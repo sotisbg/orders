@@ -99,7 +99,7 @@ class OrdersTab(QWidget):
                 payment_text = f"⚠ {payment_text}"
 
             values = [
-                str(od["id"]), od["client_name"], od["client_country"] or "",
+                od["order_number"], od["client_name"], od["client_country"] or "",
                 diameters, progress, od["order_date"] or "", deadline_text,
                 payment_text, (od["notes"] or "").replace("\n", " | "),
             ]
@@ -135,8 +135,10 @@ class OrdersTab(QWidget):
         order_id = self._selected_order_id()
         if order_id is None:
             return
+        row = self.table.currentRow()
+        order_number = self.table.item(row, 0).text()
         if QMessageBox.question(
-            self, "Изтриване", f"Да изтрия ли поръчка № {order_id} заедно с всички огледала в нея?"
+            self, "Изтриване", f"Да изтрия ли поръчка № {order_number} заедно с всички огледала в нея?"
         ) == QMessageBox.Yes:
             models.delete_order(order_id)
             self.refresh()

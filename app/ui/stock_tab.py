@@ -1,35 +1,62 @@
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-    QHeaderView, QInputDialog, QMessageBox, QPushButton, QSpinBox,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QAbstractItemView, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QFormLayout, QHBoxLayout, QHeaderView, QLineEdit, QMessageBox, QPushButton,
+    QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from app import models
 
-COLS = ["Диаметър (мм)", "Резервни на склад", "Поръчани от доставчик",
+COLS = ["Диаметър (мм)", "Дебелина (мм)", "Резервни на склад",
+        "Поръчани от доставчик", "Доставчик", "Бележки",
         "Чакащи огледала без заготовка", "Предложение за поръчка"]
 
 NEED_COLOR = QColor("#ffcdd2")
 
 
 class EditStockDialog(QDialog):
-    def __init__(self, parent, diameter_mm, spare_count, ordered_count):
+    def __init__(self, parent, stock=None):
         super().__init__(parent)
-        self.diameter_mm = diameter_mm
-        self.setWindowTitle(f"Склад - {diameter_mm:g} мм")
+        self.stock_id = stock["id"] if stock else None
+        self.setWindowTitle("Склад" if stock is None else f"Склад - {stock['diameter_mm']:g} мм")
         layout = QFormLayout(self)
 
+        self.diameter = QDoubleSpinBox()
+        self.diameter.setRange(0, 2000)
+        self.diameter.setDecimals(0)
+        self.diameter.setSuffix(" мм")
+        self.thickness = QDoubleSpinBox()
+        self.thickness.setRange(0, 200)
+        self.thickness.setDecimals(1)
+        self.thickness.setSuffix(" мм")
         self.spare = QSpinBox()
         self.spare.setRange(0, 99999)
-        self.spare.setValue(spare_count)
         self.ordered = QSpinBox()
         self.ordered.setRange(0, 99999)
-        self.ordered.setValue(ordered_count)
+        self.supplier = QComboBox()
+        self.supplier.addItem("", None)
+        self._suppliers_by_id = {}
+        for s in models.list_suppliers():
+            self.supplier.addItem(s["name"], s["id"])
+        self.notes = QLineEdit()
 
+        if stock is not None:
+            self.diameter.setValue(stock["diameter_mm"] or 0)
+            self.thickness.setValue(stock["thickness_mm"] or 0)
+            self.spare.setValue(stock["spare_count"])
+            self.ordered.setValue(stock["ordered_count"])
+            if stock["supplier_id"]:
+                idx = self.supplier.findData(stock["supplier_id"])
+                self.supplier.setCurrentIndex(max(idx, 0))
+            self.notes.setText(stock["notes"] or "")
+
+        layout.addRow("Диаметър:", self.diameter)
+        layout.addRow("Дебелина:", self.thickness)
         layout.addRow("Резервни на склад:", self.spare)
         layout.addRow("Поръчани от доставчик:", self.ordered)
+        layout.addRow("Доставчик:", self.supplier)
+        layout.addRow("Бележки:", self.notes)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -37,7 +64,18 @@ class EditStockDialog(QDialog):
         layout.addRow(buttons)
 
     def save(self):
-        models.upsert_stock(self.diameter_mm, self.spare.value(), self.ordered.value())
+        supplier_id = self.supplier.currentData()
+        notes = self.notes.text().strip()
+        if self.stock_id is None:
+            models.create_stock(
+                self.diameter.value(), self.thickness.value(), self.spare.value(),
+                self.ordered.value(), supplier_id, notes,
+            )
+        else:
+            models.update_stock(
+                self.stock_id, self.diameter.value(), self.thickness.value(),
+                self.spare.value(), self.ordered.value(), supplier_id, notes,
+            )
 
 
 class StockTab(QWidget):
@@ -46,8 +84,8 @@ class StockTab(QWidget):
         layout = QVBoxLayout(self)
 
         toolbar = QHBoxLayout()
-        add_btn = QPushButton("+ Нов диаметър")
-        add_btn.clicked.connect(self.add_diameter)
+        add_btn = QPushButton("+ Нов запис")
+        add_btn.clicked.connect(self.add_stock)
         edit_btn = QPushButton("Редактирай")
         edit_btn.clicked.connect(self.edit_selected)
         del_btn = QPushButton("Изтрий ред")
@@ -62,7 +100,7 @@ class StockTab(QWidget):
         self.table.setHorizontalHeaderLabels(COLS)
         self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
         self.table.doubleClicked.connect(self.edit_selected)
         layout.addWidget(self.table)
 
@@ -79,39 +117,50 @@ class StockTab(QWidget):
             suggestion = max(need - (s["spare_count"] + s["ordered_count"]), 0)
 
             values = [
-                f"{diam:g}", str(s["spare_count"]), str(s["ordered_count"]),
+                f"{diam:g}",
+                f"{s['thickness_mm']:g}" if s["thickness_mm"] else "-",
+                str(s["spare_count"]), str(s["ordered_count"]),
+                s["supplier_name"] or "", s["notes"] or "",
                 str(need), str(suggestion) if suggestion else "-",
             ]
             for c, val in enumerate(values):
                 item = QTableWidgetItem(val)
-                item.setData(Qt.UserRole, diam)
-                if c == 4 and suggestion:
+                item.setData(Qt.UserRole, s["id"])
+                if c == 7 and suggestion:
                     item.setBackground(NEED_COLOR)
                 self.table.setItem(r, c, item)
 
-    def edit_selected(self):
+    def _selected_stock(self):
         row = self.table.currentRow()
         if row < 0:
+            return None
+        stock_id = self.table.item(row, 0).data(Qt.UserRole)
+        for s in models.list_stock():
+            if s["id"] == stock_id:
+                return s
+        return None
+
+    def edit_selected(self):
+        stock = self._selected_stock()
+        if stock is None:
             return
-        diam = self.table.item(row, 0).data(Qt.UserRole)
-        spare = int(self.table.item(row, 1).text())
-        ordered = int(self.table.item(row, 2).text())
-        dlg = EditStockDialog(self, diam, spare, ordered)
+        dlg = EditStockDialog(self, stock)
         if dlg.exec():
             dlg.save()
             self.refresh()
 
-    def add_diameter(self):
-        value, ok = QInputDialog.getDouble(self, "Нов диаметър", "Диаметър (мм):", 0, 0, 2000, 0)
-        if ok and value > 0:
-            models.upsert_stock(value, 0, 0)
+    def add_stock(self):
+        dlg = EditStockDialog(self, None)
+        if dlg.exec():
+            dlg.save()
             self.refresh()
 
     def delete_selected(self):
-        row = self.table.currentRow()
-        if row < 0:
+        stock = self._selected_stock()
+        if stock is None:
             return
-        diam = self.table.item(row, 0).data(Qt.UserRole)
-        if QMessageBox.question(self, "Изтриване", f"Да изтрия ли диаметър {diam:g} мм от склада?") == QMessageBox.Yes:
-            models.delete_stock(diam)
+        if QMessageBox.question(
+            self, "Изтриване", f"Да изтрия ли {stock['diameter_mm']:g} мм от склада?"
+        ) == QMessageBox.Yes:
+            models.delete_stock(stock["id"])
             self.refresh()

@@ -34,7 +34,7 @@ class MirrorCard(QFrame):
             layout.addWidget(QLabel(f"Дебелина: {mirror['thickness_mm']:g} мм"))
 
         if mirror["order_id"]:
-            client = QLabel(f"{mirror['client_name']}  (поръчка №{mirror['order_id']})")
+            client = QLabel(f"{mirror['client_name']}  (поръчка №{mirror['order_number']})")
             client.setStyleSheet("color: #555;")
             layout.addWidget(client)
         else:
@@ -83,13 +83,14 @@ class MirrorCard(QFrame):
         self.on_changed()
 
     def _assign_to_order(self):
-        order_id, ok = QInputDialog.getInt(
-            self, "Заделяне за поръчка", "№ на поръчка:", 0, 0, 999999, 1
+        order_number, ok = QInputDialog.getText(
+            self, "Заделяне за поръчка", "№ на поръчка:"
         )
-        if not ok:
+        if not ok or not order_number.strip():
             return
-        if not models.order_id_exists(order_id):
-            QMessageBox.warning(self, "Грешка", f"Няма поръчка № {order_id}.")
+        order_id = models.find_order_by_number(order_number.strip())
+        if order_id is None:
+            QMessageBox.warning(self, "Грешка", f"Няма поръчка № {order_number}.")
             return
         models.assign_mirror_to_order(self.mirror["id"], order_id)
         self.on_changed()

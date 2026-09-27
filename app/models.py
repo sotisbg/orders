@@ -109,30 +109,49 @@ def delete_supplier(supplier_id: int) -> None:
 
 
 # ---------- orders ----------
+#
+# order.id е вътрешен, никога не се показва/редактира и никога не се сменя -
+# това е ключът, към който сочат огледалата. order.order_number е свободен
+# текст, изцяло по избор на потребителя (може да се преномерира свободно,
+# може да съдържа и не-числов текст като "110-2").
 
-def next_order_id() -> int:
+def next_order_number() -> str:
     conn = db.connect()
     try:
-        row = conn.execute("SELECT MAX(id) AS m FROM orders").fetchone()
-        return (row["m"] or 100) + 1
+        rows = conn.execute("SELECT order_number FROM orders").fetchall()
+        numeric = [int(r["order_number"]) for r in rows
+                   if str(r["order_number"]).strip().isdigit()]
+        return str(max(numeric) + 1) if numeric else "101"
     finally:
         conn.close()
 
 
-def create_order(order_id: Optional[int], client_id: int, order_date: str,
+def find_order_by_number(order_number: str) -> Optional[int]:
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            "SELECT id FROM orders WHERE order_number=?", (order_number.strip(),)
+        ).fetchone()
+        return row["id"] if row else None
+    finally:
+        conn.close()
+
+
+def create_order(order_number: Optional[str], client_id: int, order_date: str,
                   deadline_date: str, invoice_number: str, invoice_amount: str,
                   payment_status: str, notes: str) -> int:
     conn = db.connect()
     try:
-        if order_id is None:
-            row = conn.execute("SELECT MAX(id) AS m FROM orders").fetchone()
-            order_id = (row["m"] or 100) + 1
+        row = conn.execute("SELECT MAX(id) AS m FROM orders").fetchone()
+        order_id = (row["m"] or 100) + 1
+        if not order_number:
+            order_number = str(order_id)
         conn.execute(
             """INSERT INTO orders
-               (id, client_id, order_date, deadline_date, invoice_number,
+               (id, order_number, client_id, order_date, deadline_date, invoice_number,
                 invoice_amount, payment_status, notes, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-            (order_id, client_id, order_date, deadline_date, invoice_number,
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (order_id, order_number, client_id, order_date, deadline_date, invoice_number,
              invoice_amount, payment_status, notes, datetime.now().isoformat()),
         )
         conn.commit()
@@ -141,47 +160,18 @@ def create_order(order_id: Optional[int], client_id: int, order_date: str,
         conn.close()
 
 
-def update_order(order_id: int, client_id: int, order_date: str,
+def update_order(order_id: int, order_number: str, client_id: int, order_date: str,
                   deadline_date: str, invoice_number: str, invoice_amount: str,
                   payment_status: str, notes: str) -> None:
     conn = db.connect()
     try:
         conn.execute(
-            """UPDATE orders SET client_id=?, order_date=?, deadline_date=?,
+            """UPDATE orders SET order_number=?, client_id=?, order_date=?, deadline_date=?,
                invoice_number=?, invoice_amount=?, payment_status=?, notes=?
                WHERE id=?""",
-            (client_id, order_date, deadline_date, invoice_number,
+            (order_number, client_id, order_date, deadline_date, invoice_number,
              invoice_amount, payment_status, notes, order_id),
         )
-        conn.commit()
-    finally:
-        conn.close()
-
-
-def order_id_exists(order_id: int) -> bool:
-    conn = db.connect()
-    try:
-        return conn.execute(
-            "SELECT 1 FROM orders WHERE id=?", (order_id,)
-        ).fetchone() is not None
-    finally:
-        conn.close()
-
-
-def change_order_id(old_id: int, new_id: int) -> None:
-    """Пренаписва номера на поръчка (и всички огледала, сочещи към нея).
-    Foreign key checks се изключват само за тази връзка/транзакция, докато
-    двете таблици се обновят заедно, после се проверява, че няма счупени
-    връзки, преди да се потвърди."""
-    conn = db.connect()
-    try:
-        conn.execute("PRAGMA foreign_keys = OFF")
-        conn.execute("UPDATE orders SET id=? WHERE id=?", (new_id, old_id))
-        conn.execute("UPDATE mirrors SET order_id=? WHERE order_id=?", (new_id, old_id))
-        broken = conn.execute("PRAGMA foreign_key_check").fetchall()
-        if broken:
-            conn.rollback()
-            raise RuntimeError(f"Преномерирането би нарушило връзки: {broken}")
         conn.commit()
     finally:
         conn.close()
@@ -319,7 +309,7 @@ def list_mirrors_by_status():
     conn = db.connect()
     try:
         rows = conn.execute(
-            """SELECT m.*, o.id AS order_ref, c.name AS client_name
+            """SELECT m.*, o.order_number AS order_number, c.name AS client_name
                FROM mirrors m
                LEFT JOIN orders o ON o.id = m.order_id
                LEFT JOIN clients c ON c.id = o.client_id
@@ -339,32 +329,51 @@ def list_stock():
     conn = db.connect()
     try:
         return conn.execute(
-            "SELECT * FROM stock ORDER BY diameter_mm"
+            """SELECT s.*, sup.name AS supplier_name
+               FROM stock s LEFT JOIN suppliers sup ON sup.id = s.supplier_id
+               ORDER BY s.diameter_mm, s.thickness_mm"""
         ).fetchall()
     finally:
         conn.close()
 
 
-def upsert_stock(diameter_mm: float, spare_count: int, ordered_count: int) -> None:
+def create_stock(diameter_mm: float, thickness_mm: float, spare_count: int,
+                  ordered_count: int, supplier_id: Optional[int] = None,
+                  notes: str = "") -> int:
+    conn = db.connect()
+    try:
+        cur = conn.execute(
+            """INSERT INTO stock
+               (diameter_mm, thickness_mm, spare_count, ordered_count, supplier_id, notes)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (diameter_mm, thickness_mm, spare_count, ordered_count, supplier_id, notes),
+        )
+        conn.commit()
+        return cur.lastrowid
+    finally:
+        conn.close()
+
+
+def update_stock(stock_id: int, diameter_mm: float, thickness_mm: float,
+                  spare_count: int, ordered_count: int,
+                  supplier_id: Optional[int], notes: str) -> None:
     conn = db.connect()
     try:
         conn.execute(
-            """INSERT INTO stock (diameter_mm, spare_count, ordered_count)
-               VALUES (?, ?, ?)
-               ON CONFLICT(diameter_mm) DO UPDATE SET
-                 spare_count=excluded.spare_count,
-                 ordered_count=excluded.ordered_count""",
-            (diameter_mm, spare_count, ordered_count),
+            """UPDATE stock SET diameter_mm=?, thickness_mm=?, spare_count=?,
+               ordered_count=?, supplier_id=?, notes=? WHERE id=?""",
+            (diameter_mm, thickness_mm, spare_count, ordered_count,
+             supplier_id, notes, stock_id),
         )
         conn.commit()
     finally:
         conn.close()
 
 
-def delete_stock(diameter_mm: float) -> None:
+def delete_stock(stock_id: int) -> None:
     conn = db.connect()
     try:
-        conn.execute("DELETE FROM stock WHERE diameter_mm=?", (diameter_mm,))
+        conn.execute("DELETE FROM stock WHERE id=?", (stock_id,))
         conn.commit()
     finally:
         conn.close()
