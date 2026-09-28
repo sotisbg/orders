@@ -38,6 +38,8 @@ class MainWindow(QMainWindow):
         menu = self.menuBar().addMenu("Файл")
         backup_action = menu.addAction("Архивирай локално…")
         backup_action.triggered.connect(self.backup_locally)
+        restore_action = menu.addAction("Възстанови от архив…")
+        restore_action.triggered.connect(self.restore_from_archive)
         log_action = menu.addAction("Покажи лог за грешки…")
         log_action.triggered.connect(self.show_error_log)
 
@@ -55,6 +57,12 @@ class MainWindow(QMainWindow):
         if hasattr(widget, "refresh"):
             widget.refresh()
 
+    def _refresh_all_tabs(self):
+        for i in range(self.tabs.count()):
+            widget = self.tabs.widget(i)
+            if hasattr(widget, "refresh"):
+                widget.refresh()
+
     def backup_locally(self):
         target = DEFAULT_BACKUP_DIR if os.path.isdir(os.path.dirname(DEFAULT_BACKUP_DIR)) else os.path.expanduser("~")
         target_dir = QFileDialog.getExistingDirectory(self, "Папка за архив", target)
@@ -62,3 +70,34 @@ class MainWindow(QMainWindow):
             return
         dest = db.backup_to(target_dir)
         QMessageBox.information(self, "Архивирано", f"Записано в:\n{dest}")
+
+    def restore_from_archive(self):
+        start_dir = DEFAULT_BACKUP_DIR if os.path.isdir(DEFAULT_BACKUP_DIR) else os.path.expanduser("~")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Избери архивна база (.db) за възстановяване", start_dir, "SQLite бази (*.db)"
+        )
+        if not path:
+            return
+        if QMessageBox.question(
+            self, "Възстановяване от архив",
+            "Това ще ЗАМЕСТИ текущите данни в приложението с избрания файл:\n"
+            f"{path}\n\n"
+            "Текущата база ще бъде запазена автоматично като защитно копие преди това.\n\n"
+            "Продължавам ли?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+        ) != QMessageBox.Yes:
+            return
+
+        safety_dir = DEFAULT_BACKUP_DIR if os.path.isdir(os.path.dirname(DEFAULT_BACKUP_DIR)) else os.path.expanduser("~")
+        try:
+            safety_copy = db.restore_from(path, safety_dir)
+        except OSError as e:
+            QMessageBox.critical(self, "Грешка", f"Възстановяването не успя:\n{e}")
+            return
+
+        self._refresh_all_tabs()
+        QMessageBox.information(
+            self, "Възстановено",
+            f"Данните са възстановени от:\n{path}\n\n"
+            f"Предишната база е запазена като защитно копие в:\n{safety_copy}",
+        )

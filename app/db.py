@@ -179,3 +179,16 @@ def backup_to(target_dir: str) -> str:
     dest = os.path.join(target_dir, f"orders_backup_{stamp}.db")
     shutil.copy2(db_path(), dest)
     return dest
+
+
+def restore_from(source_path: str, safety_backup_dir: str) -> str:
+    """Замества текущата (реалната) база с избран архивен .db файл, за да
+    може потребителят да продължи да работи с него като обичайна база
+    (не само преглед). Преди презаписването прави автоматично защитно копие
+    на текущата база, за да може да се върне назад при грешно избран файл."""
+    if not os.path.isfile(source_path):
+        raise FileNotFoundError(source_path)
+    safety_copy = backup_to(safety_backup_dir)
+    shutil.copy2(source_path, db_path())
+    init_db()
+    return safety_copy
