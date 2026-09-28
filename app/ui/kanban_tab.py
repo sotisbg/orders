@@ -79,6 +79,14 @@ class MirrorCard(QFrame):
         self._set(fn(self.mirror["status"]))
 
     def _set(self, new_status):
+        if new_status == self.mirror["status"]:
+            return
+        if QMessageBox.question(
+            self, "Смяна на статус",
+            f"Да сменя ли статуса на заготовка №{self.mirror['blank_number'] or '—'} "
+            f"на \"{STATUS_LABELS[new_status]}\"?",
+        ) != QMessageBox.Yes:
+            return
         models.set_mirror_status(self.mirror["id"], new_status)
         self.on_changed()
 

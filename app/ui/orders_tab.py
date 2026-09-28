@@ -2,12 +2,12 @@ import re
 from collections import Counter
 from datetime import date
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QAbstractItemView, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
-    QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
-    QWidget,
+    QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton,
+    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QWidgetAction,
 )
 
 from app import models
@@ -102,12 +102,15 @@ class OrdersTab(QWidget):
         self.table.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
         self.table.horizontalHeader().setMinimumHeight(42)
         self.table.horizontalHeader().setSectionResizeMode(8, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionsClickable(True)
+        self.table.horizontalHeader().sectionClicked.connect(self._show_header_filter)
         self.table.doubleClicked.connect(self.edit_selected)
         layout.addWidget(self.table)
 
+        self.column_filters = {}
         self.refresh()
 
-    def refresh(self):
+    def _build_rows(self):
         query = self.search_edit.text().strip().lower()
         orders = models.list_orders()
         today = date.today()
@@ -117,12 +120,6 @@ class OrdersTab(QWidget):
             od = o["order"]
             if query and query not in (od["client_name"] or "").lower():
                 continue
-            rows.append(o)
-        rows.sort(key=lambda o: _order_number_key(o["order"]["order_number"]), reverse=True)
-
-        self.table.setRowCount(len(rows))
-        for r, o in enumerate(rows):
-            od = o["order"]
             mirrors = o["mirrors"]
             diam_counts = Counter(m["diameter_mm"] for m in mirrors if m["diameter_mm"])
             diameters = ", ".join(
@@ -156,10 +153,137 @@ class OrdersTab(QWidget):
             if row_color is None and completed:
                 row_color = DONE_COLOR
 
+            rows.append({
+                "order": od, "mirrors": mirrors, "diameters": diameters,
+                "deadline_text": deadline_text, "payment_text": payment_text,
+                "row_color": row_color,
+            })
+        rows.sort(key=lambda r: _order_number_key(r["order"]["order_number"]), reverse=True)
+        return rows
+
+    def _column_value(self, col, row):
+        od = row["order"]
+        if col == 0:
+            return od["order_number"]
+        if col == 1:
+            return od["client_name"]
+        if col == 2:
+            return od["client_country"] or ""
+        if col == 3:
+            return row["diameters"]
+        if col == 5:
+            return od["order_date"] or ""
+        if col == 6:
+            return row["deadline_text"]
+        if col == 7:
+            return row["payment_text"]
+        if col == 8:
+            return (od["notes"] or "").replace("\n", " | ")
+        return None
+
+    def _passes_filters(self, row, except_col=None):
+        for col, allowed in self.column_filters.items():
+            if col == except_col:
+                continue
+            if col == 4:
+                statuses = {m["status"] for m in row["mirrors"]}
+                if not statuses & allowed:
+                    return False
+            else:
+                if self._column_value(col, row) not in allowed:
+                    return False
+        return True
+
+    def _update_header_labels(self):
+        for i, label in enumerate(COLS):
+            text = f"{label} 🔽" if i in self.column_filters else label
+            item = self.table.horizontalHeaderItem(i)
+            if item:
+                item.setText(text)
+
+    def _show_header_filter(self, col):
+        current = self.column_filters.get(col)
+        if col == 4:
+            options = [(s, STATUS_LABELS[s]) for s in STATUS_ORDER]
+        else:
+            rows = [r for r in self._build_rows() if self._passes_filters(r, except_col=col)]
+            values = sorted({self._column_value(col, r) for r in rows})
+            options = [(v, v if v else "(празно)") for v in values]
+        if not options:
+            return
+        all_keys = {key for key, _ in options}
+        checked = current if current is not None else all_keys
+
+        menu = QMenu(self)
+        list_widget = QListWidget()
+        list_widget.setMinimumWidth(220)
+        for key, label in options:
+            item = QListWidgetItem(label)
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if key in checked else Qt.Unchecked)
+            item.setData(Qt.UserRole, key)
+            list_widget.addItem(item)
+
+        container = QWidget()
+        vbox = QVBoxLayout(container)
+        vbox.addWidget(list_widget)
+        btn_row = QHBoxLayout()
+        select_all_btn = QPushButton("Избери всички")
+        clear_btn = QPushButton("Изчисти")
+        apply_btn = QPushButton("Приложи")
+        btn_row.addWidget(select_all_btn)
+        btn_row.addWidget(clear_btn)
+        btn_row.addStretch()
+        btn_row.addWidget(apply_btn)
+        vbox.addLayout(btn_row)
+        action = QWidgetAction(menu)
+        action.setDefaultWidget(container)
+        menu.addAction(action)
+
+        def select_all():
+            for i in range(list_widget.count()):
+                list_widget.item(i).setCheckState(Qt.Checked)
+
+        def clear_all():
+            for i in range(list_widget.count()):
+                list_widget.item(i).setCheckState(Qt.Unchecked)
+
+        def apply():
+            chosen = {
+                list_widget.item(i).data(Qt.UserRole)
+                for i in range(list_widget.count())
+                if list_widget.item(i).checkState() == Qt.Checked
+            }
+            if chosen == all_keys:
+                self.column_filters.pop(col, None)
+            else:
+                self.column_filters[col] = chosen
+            menu.close()
+            self._update_header_labels()
+            self.refresh()
+
+        select_all_btn.clicked.connect(select_all)
+        clear_btn.clicked.connect(clear_all)
+        apply_btn.clicked.connect(apply)
+
+        header = self.table.horizontalHeader()
+        x = header.sectionViewportPosition(col)
+        pos = header.viewport().mapToGlobal(QPoint(x, header.height()))
+        menu.exec(pos)
+
+    def refresh(self):
+        rows = [r for r in self._build_rows() if self._passes_filters(r)]
+
+        self.table.setRowCount(len(rows))
+        for r, row in enumerate(rows):
+            od = row["order"]
+            mirrors = row["mirrors"]
+            row_color = row["row_color"]
+
             values = [
                 od["order_number"], od["client_name"], od["client_country"] or "",
-                diameters, "", od["order_date"] or "", deadline_text,
-                payment_text, (od["notes"] or "").replace("\n", " | "),
+                row["diameters"], "", od["order_date"] or "", row["deadline_text"],
+                row["payment_text"], (od["notes"] or "").replace("\n", " | "),
             ]
             for c, val in enumerate(values):
                 item = QTableWidgetItem(val)
