@@ -18,10 +18,25 @@ COLS = ["№", "Клиент", "Държава", "Диаметри", "Стату
         "Дата на\nзаявка", "Краен\nсрок", "Плащане", "Бележки"]
 
 
+MAIN_STATUSES = [s for s in STATUS_ORDER if s != "cancelled"]
+
+
+def _make_chip(status, n):
+    chip = QLabel(str(n))
+    chip.setToolTip(STATUS_LABELS[status])
+    chip.setAlignment(Qt.AlignCenter)
+    chip.setStyleSheet(
+        f"background: {STATUS_COLORS[status]}; color: #000; padding: 1px 6px;"
+        "border-radius: 8px; font-size: 11px; font-weight: bold;"
+    )
+    return chip
+
+
 def _status_chips_widget(mirrors, background=None):
-    """Малки цветни 'чипове' - по един за всеки статус, който има поне едно
-    огледало, показващи бройката - за да не се налага да отваряш поръчката,
-    за да разбереш какво е състоянието ѝ."""
+    """Осем фиксирани 'колонки' - по една за всеки статус от основния поток
+    (без 'Отказана'), всяка на постоянна позиция, за да се подредят чиповете
+    еднакво във всички редове - вместо да се сбутват в началото. Показва се
+    чип с бройката само ако има поне едно огледало в този статус."""
     counts = Counter(m["status"] for m in mirrors)
     container = QWidget()
     if background is not None:
@@ -29,18 +44,18 @@ def _status_chips_widget(mirrors, background=None):
     row = QHBoxLayout(container)
     row.setContentsMargins(4, 2, 4, 2)
     row.setSpacing(3)
-    for status in STATUS_ORDER:
+    for status in MAIN_STATUSES:
+        slot = QWidget()
+        slot.setFixedWidth(26)
+        slot_layout = QHBoxLayout(slot)
+        slot_layout.setContentsMargins(0, 0, 0, 0)
         n = counts.get(status, 0)
-        if not n:
-            continue
-        chip = QLabel(str(n))
-        chip.setToolTip(STATUS_LABELS[status])
-        chip.setAlignment(Qt.AlignCenter)
-        chip.setStyleSheet(
-            f"background: {STATUS_COLORS[status]}; color: #000; padding: 1px 6px;"
-            "border-radius: 8px; font-size: 11px; font-weight: bold;"
-        )
-        row.addWidget(chip)
+        if n:
+            slot_layout.addWidget(_make_chip(status, n))
+        row.addWidget(slot)
+    cancelled_n = counts.get("cancelled", 0)
+    if cancelled_n:
+        row.addWidget(_make_chip("cancelled", cancelled_n))
     row.addStretch()
     return container
 
@@ -151,11 +166,14 @@ class OrdersTab(QWidget):
                 item.setData(Qt.UserRole, od["id"])
                 self.table.setItem(r, c, item)
 
-            if row_color:
+            if row_color is DONE_COLOR:
+                self.table.item(r, 6).setBackground(row_color)
+            elif row_color:
                 for c in range(len(COLS)):
                     if c != 4:
                         self.table.item(r, c).setBackground(row_color)
-            self.table.setCellWidget(r, 4, _status_chips_widget(mirrors, row_color))
+            chip_bg = None if row_color is DONE_COLOR else row_color
+            self.table.setCellWidget(r, 4, _status_chips_widget(mirrors, chip_bg))
         self.table.resizeColumnsToContents()
 
     def _selected_order_id(self):
