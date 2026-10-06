@@ -78,7 +78,7 @@ class OrderDialog(QDialog):
 
         mirror_btns = QHBoxLayout()
         add_btn = QPushButton("+ Добави огледало")
-        add_btn.clicked.connect(self.add_mirror_row)
+        add_btn.clicked.connect(lambda _checked=False: self.add_mirror_row())
         del_btn = QPushButton("Премахни избраното")
         del_btn.clicked.connect(self.remove_selected_mirror)
         mirror_btns.addWidget(add_btn)
