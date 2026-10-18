@@ -9,8 +9,8 @@ from html import escape
 
 from PySide6.QtCore import QMarginsF, QSizeF, QUrl
 from PySide6.QtGui import (
-    QColor, QFont, QGuiApplication, QImage, QImageReader, QPageLayout, QPageSize,
-    QFontMetricsF, QPainter, QTextDocument,
+    QFont, QGuiApplication, QImage, QImageReader, QPageLayout, QPageSize,
+    QFontMetricsF, QTextDocument,
 )
 from PySide6.QtPrintSupport import QPrinter
 
@@ -25,6 +25,8 @@ BORDER = "#9e9e9e"
 PDF_FONT = "Arial"
 PDF_FONT_SIZE = 9
 SHADE = "#eef2f6"
+SIGNATURE_HEIGHT_MM = 30      # подпис + печат (кръглият печат е ~30-40 мм)
+SIGNATURE_MAX_WIDTH_MM = 80
 
 
 # ---------- общи помощни ----------
@@ -53,20 +55,26 @@ def load_image(path: str) -> QImage:
 _IMAGES: dict = {}
 
 
-def _image_tag(path: str, name: str, height: int) -> str:
+def _mm_to_px(mm: float) -> int:
+    """Милиметри в пикселите, в които QTextDocument реди страницата (виж render_pdf)."""
+    screen = QGuiApplication.primaryScreen()
+    dpi = screen.logicalDotsPerInchX() if screen else 96
+    return round(mm / 25.4 * dpi)
+
+
+def _image_tag(path: str, name: str, height: int, max_width: int = 0) -> str:
     image = load_image(path)
     if image.isNull():
         return ""
     if image.hasAlphaChannel():
-        # прозрачният фон става бял (иначе в някои PDF четци излиза черен)
-        flat = QImage(image.size(), QImage.Format_RGB32)
-        flat.fill(QColor("white"))
-        painter = QPainter(flat)
-        painter.drawImage(0, 0, image)
-        painter.end()
-        image = flat
+        # прозрачността се запазва (PDF-ът получава soft mask) - печатът и
+        # подписът не трябва да са в бял правоъгълник
+        image = image.convertToFormat(QImage.Format_ARGB32)
     _IMAGES[name] = image
     width = round(image.width() * height / image.height()) if image.height() else height
+    if max_width and width > max_width:
+        height = round(height * max_width / width)
+        width = max_width
     return f'<img src="{name}" width="{width}" height="{height}">'
 
 
@@ -187,7 +195,12 @@ def _signature(cfg, enabled: bool = True) -> str:
     """Подпис-картинка от Настройки (или празно, ако няма/не е включен)."""
     if not enabled:
         return ""
-    return _image_tag(cfg.get("signature_path") or "", "res-signature", 38)
+    try:
+        height_mm = float(cfg.get("signature_height_mm") or SIGNATURE_HEIGHT_MM)
+    except ValueError:
+        height_mm = SIGNATURE_HEIGHT_MM
+    return _image_tag(cfg.get("signature_path") or "", "res-signature",
+                      _mm_to_px(height_mm), _mm_to_px(SIGNATURE_MAX_WIDTH_MM))
 
 
 def _logo(cfg) -> str:
@@ -438,20 +451,26 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
                    "The invoice will be issued upon payment.")
     issued_by = L.pick(cfg["issued_by"], cfg["issued_by_en"])
     signature = _signature(cfg, cfg.get("signature_on_invoices") == "1")
+    if signature:
+        # страницата е почти пълна - подписът/печатът е вдясно до данните за
+        # плащане, точно над "Съставил", а не на собствен ред отдолу
+        info_html = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+                     f'<td width="66%" valign="top">{info_html}</td>'
+                     f'<td width="34%" align="right" valign="bottom">{signature}</td></tr></table>')
     signatures = (
         '<table width="100%" cellspacing="0" cellpadding="2"><tr>'
         f'<td width="50%" valign="bottom">{L("Получател", "Received by")}: '
         + (f'<b>{_e(inv["buyer_mol"])}</b> ' if inv["buyer_mol"] else "")
         + '...............................</td>'
         f'<td width="50%" align="right" valign="bottom">{L("Съставил", "Issued by")}: '
-        f'<b>{issued_by}</b> {signature or "..............................."}</td></tr></table>'
+        f'<b>{issued_by}</b> {"" if signature else "..............................."}</td></tr></table>'
     )
     footer_lines = [x for x in (notice, _e(cfg.get("invoice_footer") or "")) if x]
     footer = (f'<p style="font-size:7pt; color:#777;">{"<br>".join(footer_lines)}</p>'
               if footer_lines else "")
 
     return (f"{head}<br>{dates_html}<br>{parties}<br>{items}<br>{sums_html}"
-            f'<br clear="all"><br>{info_html}<br><br>{signatures}{footer}')
+            f'<br clear="all"><br>{info_html}{"" if signature else "<br>"}<br>{signatures}{footer}')
 
 
 def invoice_copies_html(inv, lines, cfg) -> str:
@@ -570,15 +589,19 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
         extra += f'<p><b>Notes:</b> {_e(inv["notes"])}</p>'
 
     signer = cfg["issued_by_en"] or cfg["issued_by"]
+    signature = _signature(cfg)
+    # подписът/печатът е на собствен ред вдясно, над "Signature / stamp";
+    # без картинка - празни редове за подпис на ръка
+    signature_row = (f'<tr><td colspan="3" align="right">{signature}</td></tr>' if signature else "")
     declaration = (
         # плътно след данните отгоре, а под текста - място за подпис и печат
         '<p style="margin-top:4px;">I hereby certify that the information '
         "on this invoice is true and correct and that the contents of this shipment are as "
-        "stated above.<br><br><br></p>"
-        '<table width="100%" cellspacing="0" cellpadding="3"><tr>'
+        f'stated above.{"" if signature else "<br><br><br>"}</p>'
+        f'<table width="100%" cellspacing="0" cellpadding="3">{signature_row}<tr>'
         f'<td valign="bottom">Name: <b>{_e(signer)}</b></td>'
         f'<td valign="bottom">Place / date: <b>{_e(", ".join(x for x in (cfg["place_of_issue_en"] or cfg["city_en"] or cfg["city"], fmt_date(inv["issue_date"])) if x))}</b></td>'
-        f'<td align="right" valign="bottom">Signature / stamp: {_signature(cfg) or "..............................."}</td>'
+        f'<td align="right" valign="bottom">Signature / stamp{"" if signature else ": ..............................."}</td>'
         "</tr></table>"
     )
     head = (

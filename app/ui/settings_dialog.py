@@ -260,12 +260,20 @@ class SettingsDialog(QDialog):
         form.addRow("Съставил:", self._pair("issued_by"))
         form.addRow("Място на издаване:", self._pair("place_of_issue"))
         signature = self._edit("signature_path")
-        signature.setPlaceholderText("снимка на подписа върху бял фон, изрязана")
+        signature.setPlaceholderText("подпис и печат, изрязани - най-добре PNG с прозрачен фон")
         form.addRow("Подпис (PNG/JPG):", _path_row(signature, self._pick_signature))
         self.signature_preview = QLabel()
         signature.textChanged.connect(lambda p: _show_preview(self.signature_preview, p))
         _show_preview(self.signature_preview, signature.text())
         form.addRow("", self.signature_preview)
+        self.signature_height_spin = QSpinBox()
+        self.signature_height_spin.setRange(10, 40)
+        self.signature_height_spin.setSuffix(" мм")
+        try:
+            self.signature_height_spin.setValue(round(float(self.cfg.get("signature_height_mm") or 30)))
+        except ValueError:
+            self.signature_height_spin.setValue(30)
+        form.addRow("Височина на подписа/печата в PDF:", self.signature_height_spin)
         self.signature_invoices_check = QCheckBox(
             "Подписът да се печата и на фактурите/проформите (на Commercial Invoice - винаги)")
         self.signature_invoices_check.setChecked(self.cfg.get("signature_on_invoices") == "1")
@@ -354,6 +362,7 @@ class SettingsDialog(QDialog):
         values["copies"] = str(self.copies_spin.value())
         values["default_incoterms"] = self.incoterms_combo.currentText()
         values["invoice_footer"] = self.footer_edit.toPlainText().strip()
+        values["signature_height_mm"] = str(self.signature_height_spin.value())
         values["signature_on_invoices"] = "1" if self.signature_invoices_check.isChecked() else "0"
         models.save_settings(values)
 

@@ -14,6 +14,7 @@ COMPANY_DEFAULTS = {
     "logo_path": "",
     "signature_path": "",
     "signature_on_invoices": "1",
+    "signature_height_mm": "30",
     "next_invoice_number": "1",
     "next_proforma_number": "1",
     "next_commercial_number": "1",
