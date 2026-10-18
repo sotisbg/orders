@@ -355,13 +355,13 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
          [fmt_money((l["qty"] or 0) * (l["unit_price"] or 0)) for l in lines]),
     ]
     widths = [_fit_width([h for h in heads if h], values) for heads, values in columns]
-    head = lambda heads: "<br>".join(
+    column_title = lambda heads: "<br>".join(
         f"<i>{h}</i>" if k == 1 and L.lang == "bgen" else h for k, h in enumerate(heads) if h)
     num = f'{td} align="right"'
     rows_html = (
         f'<tr><th {th} width="{widths[0]}">№</th>'
         f'<th {th} align="left">{L.pick("Описание на стоката / услугата", "Description")}</th>'
-        + "".join(f'<th {th} width="{w}">{head(heads)}</th>'
+        + "".join(f'<th {th} width="{w}">{column_title(heads)}</th>'
                   for w, (heads, _v) in zip(widths[1:], columns[1:]))
         + "</tr>"
     )
