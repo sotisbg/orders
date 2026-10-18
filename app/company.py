@@ -12,6 +12,8 @@ COMPANY_DEFAULTS = {
     "issued_by": "", "issued_by_en": "",
     "place_of_issue": "", "place_of_issue_en": "",
     "logo_path": "",
+    "signature_path": "",
+    "signature_on_invoices": "1",
     "next_invoice_number": "1",
     "next_proforma_number": "1",
     "next_commercial_number": "1",

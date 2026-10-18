@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import models
+from app.ui.widgets import TwoLineEdit
 
 COLS = ["Клиент", "Държава", "Контакт", "Брой\nпоръчки", "ДДС №", "Адрес", "E-mail"]
 
@@ -37,12 +38,14 @@ class EditClientDialog(QDialog):
         client = models.get_client(client_id) if client_id is not None else None
         self.edits = {}
         for key, label in CLIENT_FORM:
-            edit = QLineEdit((client[key] if client else "") or "")
+            value = (client[key] if client else "") or ""
+            edit = TwoLineEdit(value) if key == "address" else QLineEdit(value)
             edit.setMinimumWidth(300)
             self.edits[key] = edit
             layout.addRow(label, edit)
         self.edits["vat_number"].setPlaceholderText("напр. DE123456789 - за фирми в ЕС")
         self.edits["country"].setPlaceholderText("напр. Germany / България")
+        self.edits["address"].setPlaceholderText("ред 1: улица и номер\nред 2: сграда, етаж, офис (по избор)")
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -97,7 +100,7 @@ class ClientsTab(QWidget):
         self.table.setRowCount(len(rows))
         for r, entry in enumerate(rows):
             c = entry["client"]
-            address = ", ".join(x for x in (c["address"], c["city"]) if x)
+            address = ", ".join(x for x in ((c["address"] or "").replace("\n", ", "), c["city"]) if x)
             values = [c["name"], c["country"] or "", c["contact"] or "", str(entry["order_count"]),
                       c["vat_number"] or "", address, c["email"] or ""]
             for col, val in enumerate(values):

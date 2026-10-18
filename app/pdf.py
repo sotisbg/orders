@@ -134,11 +134,27 @@ def _page_break(html_parts):
     return '<p style="page-break-before: always; margin:0;"></p>'.join(html_parts)
 
 
+def _signature(cfg, enabled: bool = True) -> str:
+    """Подпис-картинка от Настройки (или празно, ако няма/не е включен)."""
+    path = cfg.get("signature_path") or ""
+    if enabled and path and os.path.isfile(path):
+        return f'<img src="{QUrl.fromLocalFile(path).toString()}" height="38">'
+    return ""
+
+
 def _logo(cfg) -> str:
     path = cfg.get("logo_path") or ""
     if path and os.path.isfile(path):
         return f'<img src="{QUrl.fromLocalFile(path).toString()}" height="55">'
     return ""
+
+
+def buyer_address_text(inv) -> str:
+    """Адресът на купувача на отделни редове: улица (до два реда), после
+    град с пощенски код и държава."""
+    lines = [l for l in (inv["buyer_address"] or "").splitlines() if l.strip()]
+    tail = ", ".join(x for x in (inv["buyer_city"], inv["buyer_country"]) if x)
+    return "\n".join(lines + ([tail] if tail else []))
 
 
 def _to_eur(amount: float, inv) -> float:
@@ -199,8 +215,7 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
 
     buyer = _party_block(L("ПОЛУЧАТЕЛ", "BUYER"), [
         (L("Име", "Name"), _e(inv["buyer_name"])),
-        (L("Адрес", "Address"), _e(", ".join(x for x in (
-            inv["buyer_address"], inv["buyer_city"], inv["buyer_country"]) if x))),
+        (L("Адрес", "Address"), _e(buyer_address_text(inv))),
         (L("ЕИК / ID №", "Company ID"), _e(inv["buyer_eik"])),
         (L("ДДС №", "VAT No"), _e(inv["buyer_vat"])),
         (L("МОЛ", "Represented by"), _e(inv["buyer_mol"])),
@@ -302,11 +317,13 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
                    "Signature and stamp are not mandatory requisites of the invoice "
                    "(Art. 114 Bulgarian VAT Act).")
     issued_by = L.pick(cfg["issued_by"], cfg["issued_by_en"])
+    signature = _signature(cfg, cfg.get("signature_on_invoices") == "1")
     signatures = (
         '<table width="100%" cellspacing="0" cellpadding="2"><tr>'
-        f'<td width="50%">{L("Получател", "Received by")}: ...............................</td>'
-        f'<td width="50%" align="right">{L("Съставил", "Issued by")}: <b>{issued_by}</b>'
-        ' ...............................</td></tr></table>'
+        f'<td width="50%" valign="bottom">{L("Получател", "Received by")}: '
+        '...............................</td>'
+        f'<td width="50%" align="right" valign="bottom">{L("Съставил", "Issued by")}: '
+        f'<b>{issued_by}</b> {signature or "..............................."}</td></tr></table>'
     )
     footer = f'<p style="font-size:7pt; color:#777;">{notice}'
     if cfg.get("invoice_footer"):
@@ -346,8 +363,7 @@ def commercial_html(inv, lines, cfg: dict) -> str:
         ("EORI No", _e(cfg["eori"])),
         ("Phone / e-mail", _e(" / ".join(x for x in (cfg["phone"], cfg["email"]) if x))),
     ])
-    consignee_addr = inv["ship_to"] or ", ".join(
-        x for x in (inv["buyer_address"], inv["buyer_city"], inv["buyer_country"]) if x)
+    consignee_addr = inv["ship_to"] or buyer_address_text(inv)
     consignee = _party_block("CONSIGNEE / BUYER", [
         ("Name", _e(inv["buyer_name"])),
         ("Address", _e(consignee_addr)),
@@ -356,8 +372,7 @@ def commercial_html(inv, lines, cfg: dict) -> str:
     ])
     if inv["ship_to"]:
         consignee += "<br>" + _party_block("BILL TO", [
-            ("Address", _e(", ".join(x for x in (
-                inv["buyer_address"], inv["buyer_city"], inv["buyer_country"]) if x))),
+            ("Address", _e(buyer_address_text(inv))),
         ])
 
     ref = inv["number"]
@@ -434,9 +449,8 @@ def commercial_html(inv, lines, cfg: dict) -> str:
         "that the contents of this shipment are as stated above.</p>"
         '<table width="100%" cellspacing="0" cellpadding="3"><tr>'
         f'<td>Name: <b>{_e(signer)}</b></td>'
-        f'<td>Place / date: <b>{_e(cfg["place_of_issue_en"] or cfg["city_en"] or cfg["city"])}, '
-        f'{fmt_date(inv["issue_date"])}</b></td>'
-        '<td align="right">Signature / stamp: ...............................</td>'
+        f'<td>Place / date: <b>{_e(", ".join(x for x in (cfg["place_of_issue_en"] or cfg["city_en"] or cfg["city"], fmt_date(inv["issue_date"])) if x))}</b></td>'
+        f'<td align="right">Signature / stamp: {_signature(cfg) or "..............................."}</td>'
         "</tr></table>"
     )
     head = (

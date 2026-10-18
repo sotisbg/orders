@@ -1,12 +1,14 @@
 from PySide6.QtCore import QDate, Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
     QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
-    QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSpinBox,
+    QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSpinBox,
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 from app import models, pdf, settings
+from app.ui.widgets import TwoLineEdit
 from app.company import (
     CURRENCIES, DOC_TYPES, EXPORT_REASONS, INCOTERMS, LANGUAGES,
     ORIGIN_DECLARATION_TEMPLATE, PAYMENT_METHODS, VAT_REGIMES, suggest_language,
@@ -36,27 +38,51 @@ def _qdate(iso: str) -> QDate:
 
 
 def mirror_line(mirror, cfg) -> dict:
-    """Ред за фактура от огледало в поръчката (цената се попълва ръчно)."""
+    """Ред за фактура от огледало в поръчката (цената се попълва ръчно).
+    Описанието е на оптичен елемент от HS 9001.90 (немонтирано огледало) -
+    по Забележка 2(а) към гл. 90 той има предимство пред "части за телескоп"
+    (9005.90), затова в описанието не трябва да пише "част за телескоп"."""
     d = mirror["diameter_mm"]
     t = mirror["thickness_mm"]
-    bg = [f"Главно огледало за телескоп Ø{d:g} мм" if d else "Огледало за телескоп"]
-    en = [f"Telescope primary mirror Ø{d:g} mm" if d else "Telescope mirror"]
+    size_bg = f" Ø{d:g} мм" if d else ""
+    size_en = f" Ø{d:g} mm" if d else ""
+    bg = [f"Параболично огледало за телескоп{size_bg}, оптически обработено, немонтирано"]
+    en = [f"Parabolic telescope mirror{size_en}, optically worked, unmounted"]
     if t:
         bg.append(f"дебелина {t:g} мм")
         en.append(f"thickness {t:g} mm")
-    if mirror["spec_text"]:
-        bg.append(mirror["spec_text"])
-        en.append(mirror["spec_text"])
+    spec = ", ".join(p.strip(" ,") for p in (mirror["spec_text"] or "").splitlines() if p.strip(" ,"))
+    if spec:
+        bg.append(spec)
+        en.append(spec)
     if mirror["coating_type"]:
         bg.append(f"покритие {mirror['coating_type']}")
         en.append(f"{mirror['coating_type']} coating")
-    en.append("unmounted")
     return {
         "description": ", ".join(bg), "description_en": ", ".join(en),
         "unit": "бр.", "qty": 1, "unit_price": 0,
         "hs_code": cfg.get("hs_code", ""), "origin": cfg.get("origin", "BG"),
         "mirror_id": mirror["id"],
     }
+
+
+def mirror_lines(mirrors, cfg) -> list:
+    """Редове за фактура от огледалата в поръчката: еднаквите огледала
+    (същото описание) се събират в един ред с бройка; отказаните се пропускат."""
+    lines = []
+    by_desc = {}
+    for m in mirrors:
+        if m["status"] == "cancelled":
+            continue
+        line = mirror_line(m, cfg)
+        same = by_desc.get(line["description"])
+        if same is not None:
+            same["qty"] += 1
+            same["mirror_id"] = None
+        else:
+            by_desc[line["description"]] = line
+            lines.append(line)
+    return lines
 
 
 class InvoiceDialog(QDialog):
@@ -79,7 +105,8 @@ class InvoiceDialog(QDialog):
         self.cfg = models.get_settings()
         self._clients_by_name = {}
         self._loading = True
-        self.resize(1150, 820)
+        screen = QGuiApplication.primaryScreen().availableGeometry()
+        self.resize(min(1150, int(screen.width() * 0.95)), min(820, int(screen.height() * 0.9)))
 
         layout = QVBoxLayout(self)
         layout.addLayout(self._build_header())
@@ -87,7 +114,11 @@ class InvoiceDialog(QDialog):
 
         tabs = QTabWidget()
         tabs.addTab(self._build_lines_tab(), "Редове")
-        tabs.addTab(self._build_export_tab(), "Износ / Commercial Invoice")
+        export_scroll = QScrollArea()
+        export_scroll.setWidgetResizable(True)
+        export_scroll.setFrameShape(QScrollArea.NoFrame)
+        export_scroll.setWidget(self._build_export_tab())
+        tabs.addTab(export_scroll, "Износ / Commercial Invoice")
         layout.addWidget(tabs, 1)
 
         self.totals_label = QLabel()
@@ -197,7 +228,8 @@ class InvoiceDialog(QDialog):
         row.setContentsMargins(0, 0, 0, 0)
 
         buyer = QGroupBox("Получател")
-        form = QFormLayout(buyer)
+        grid = QGridLayout(buyer)
+        grid.setVerticalSpacing(4)
         self.client_combo = QComboBox()
         self.client_combo.setEditable(True)
         self.client_combo.addItem("")
@@ -206,15 +238,22 @@ class InvoiceDialog(QDialog):
             self.client_combo.addItem(c["name"])
             self._clients_by_name[c["name"]] = c
         self.client_combo.activated.connect(self._on_client_picked)
-        form.addRow("Клиент:", self.client_combo)
+        grid.addWidget(QLabel("Клиент:"), 0, 0)
+        grid.addWidget(self.client_combo, 0, 1, 1, 3)
         self.buyer = {}
-        for key, label in (("buyer_name", "Име на документа:"), ("buyer_address", "Адрес:"),
-                           ("buyer_city", "Град, пощ. код:"), ("buyer_country", "Държава:"),
-                           ("buyer_vat", "ДДС №:"), ("buyer_eik", "ЕИК / ID №:"),
-                           ("buyer_mol", "МОЛ:"), ("buyer_contact", "Контакт:")):
-            edit = QLineEdit()
+        for i, (key, label) in enumerate((
+                ("buyer_name", "Име на док.:"), ("buyer_country", "Държава:"),
+                ("buyer_address", "Адрес:"), ("buyer_city", "Град, п. код:"),
+                ("buyer_vat", "ДДС №:"), ("buyer_eik", "ЕИК / ID №:"),
+                ("buyer_mol", "МОЛ:"), ("buyer_contact", "Контакт:"))):
+            edit = TwoLineEdit() if key == "buyer_address" else QLineEdit()
             self.buyer[key] = edit
-            form.addRow(label, edit)
+            row_i, col = divmod(i, 2)
+            grid.addWidget(QLabel(label), row_i + 1, col * 2,
+                           Qt.AlignTop if key == "buyer_address" else Qt.Alignment())
+            grid.addWidget(edit, row_i + 1, col * 2 + 1)
+        grid.setColumnStretch(1, 1)
+        grid.setColumnStretch(3, 1)
         row.addWidget(buyer, 3)
 
         vat = QGroupBox("ДДС")
@@ -237,7 +276,7 @@ class InvoiceDialog(QDialog):
         form.addRow("Основание:", self.vat_reason_edit)
         form.addRow("", suggest_btn)
         self.notes_edit = QPlainTextEdit()
-        self.notes_edit.setFixedHeight(60)
+        self.notes_edit.setFixedHeight(44)
         form.addRow("Забележка:", self.notes_edit)
         row.addWidget(vat, 2)
         return box
@@ -252,6 +291,7 @@ class InvoiceDialog(QDialog):
         header.setSectionResizeMode(COL_DESC, QHeaderView.Stretch)
         header.setSectionResizeMode(COL_DESC_EN, QHeaderView.Stretch)
         self.lines_table.itemChanged.connect(self._on_line_changed)
+        self.lines_table.setMinimumHeight(110)
         layout.addWidget(self.lines_table)
 
         btns = QHBoxLayout()
@@ -357,9 +397,8 @@ class InvoiceDialog(QDialog):
         client = models.get_client(order["client_id"])
         self.client_combo.setCurrentText(client["name"])
         self._fill_buyer_from_client(client)
-        for m in mirrors:
-            if m["status"] != "cancelled":
-                self.add_line(mirror_line(m, self.cfg))
+        for line in mirror_lines(mirrors, self.cfg):
+            self.add_line(line)
         self.payment_combo.setCurrentIndex(self.payment_combo.findData("bank"))
 
     def _load_invoice(self, inv, lines, keep_identity):
@@ -515,9 +554,8 @@ class InvoiceDialog(QDialog):
             QMessageBox.information(self, "Няма поръчка", "Въведете валиден № на поръчка.")
             return
         _order, mirrors = models.get_order(order_id)
-        for m in mirrors:
-            if m["status"] != "cancelled":
-                self.add_line(mirror_line(m, self.cfg))
+        for line in mirror_lines(mirrors, self.cfg):
+            self.add_line(line)
 
     def _on_line_changed(self, _item):
         self.recalc()

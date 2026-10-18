@@ -117,6 +117,7 @@ class SettingsDialog(QDialog):
         self.copies_spin.setValue(int(self.cfg.get("copies") or 2))
         self.incoterms_combo.setCurrentText(self.cfg.get("default_incoterms") or "DAP")
         self.footer_edit.setPlainText(self.cfg.get("invoice_footer", ""))
+        self.signature_invoices_check.setChecked(self.cfg.get("signature_on_invoices") == "1")
 
     def _update_db_label(self):
         custom = " (по подразбиране)" if not settings.get("db_path") else ""
@@ -232,10 +233,22 @@ class SettingsDialog(QDialog):
         form.addRow("Място на издаване:", self._pair("place_of_issue"))
         logo = self._edit("logo_path")
         form.addRow("Лого (PNG/JPG):", _path_row(logo, self._pick_logo))
+        signature = self._edit("signature_path")
+        signature.setPlaceholderText("снимка на подписа върху бял фон, изрязана")
+        form.addRow("Подпис (PNG/JPG):", _path_row(signature, self._pick_signature))
+        self.signature_invoices_check = QCheckBox(
+            "Подписът да се печата и на фактурите/проформите (на Commercial Invoice - винаги)")
+        self.signature_invoices_check.setChecked(self.cfg.get("signature_on_invoices") == "1")
+        form.addRow("", self.signature_invoices_check)
         self.footer_edit = QPlainTextEdit(self.cfg.get("invoice_footer", ""))
         self.footer_edit.setFixedHeight(60)
         form.addRow("Текст в долния край:", self.footer_edit)
         return w
+
+    def _pick_signature(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Подпис", "", "Изображения (*.png *.jpg *.jpeg)")
+        if path:
+            self.edits["signature_path"].setText(os.path.normpath(path))
 
     def _pick_logo(self):
         path, _ = QFileDialog.getOpenFileName(self, "Лого", "", "Изображения (*.png *.jpg *.jpeg)")
@@ -248,12 +261,15 @@ class SettingsDialog(QDialog):
         w = QWidget()
         form = QFormLayout(w)
         form.addRow(QLabel(
-            "EORI номерът е задължителен за износ извън ЕС (за български фирми обикновено "
-            "е BG + ЕИК; издава се от Агенция Митници)."))
+            "EORI номерът е задължителен за износ извън ЕС. Издава се от Агенция Митници "
+            "и се вижда в митническа декларация (напр. BGC123456789ZZZZ1)."))
         form.addRow("EORI №:", self._edit("eori"))
         form.addRow("HS код по подразбиране:", self._edit("hs_code"))
-        form.addRow(QLabel("9001.90.00 - огледала и други оптични елементи, немонтирани\n"
-                           "9002.90.00 - същите, но монтирани (в клетка/рамка)"))
+        form.addRow(QLabel("9001.90.00 - огледала, оптически обработени, немонтирани\n"
+                           "                (Забележка 2(а) към гл. 90; в САЩ 9001.90.60 - без мито)\n"
+                           "9002.90.00 - същите, но монтирани (в клетка/рамка)\n"
+                           "9005.90.00 - части за телескоп (DHL го ползваха през 09.2026)\n"
+                           "Кажете на куриера кода, за да съвпада с декларацията за износ."))
         form.addRow("Произход по подразбиране:", self._edit("origin"))
         self.incoterms_combo = QComboBox()
         self.incoterms_combo.addItems(INCOTERMS)
@@ -282,6 +298,7 @@ class SettingsDialog(QDialog):
         values["copies"] = str(self.copies_spin.value())
         values["default_incoterms"] = self.incoterms_combo.currentText()
         values["invoice_footer"] = self.footer_edit.toPlainText().strip()
+        values["signature_on_invoices"] = "1" if self.signature_invoices_check.isChecked() else "0"
         models.save_settings(values)
 
         settings.set_value("backup_dir", self.backup_dir_edit.text().strip())
