@@ -448,7 +448,7 @@ INVOICE_FIELDS = (
     "buyer_eik", "buyer_mol", "buyer_contact", "ship_to",
     "incoterms", "incoterms_place", "transport", "tracking", "packages",
     "gross_kg", "net_kg", "dimensions", "export_reason", "origin_declaration",
-    "notes", "status", "advance_percent",
+    "notes", "status", "advance_percent", "invoice_kind",
 )
 LINE_FIELDS = ("description", "description_en", "hs_code", "origin", "qty",
                "unit", "unit_price", "mirror_id")
@@ -652,17 +652,45 @@ def move_payments(from_invoice_id: int, to_invoice_id: int) -> None:
         conn.close()
 
 
-def invoiced_proformas() -> dict:
-    """{id на проформа: № на фактурата, издадена по нея} (без анулираните)."""
+def invoiced_proformas(kind: str = "") -> dict:
+    """{id на проформа: № на фактурата, издадена по нея} (без анулираните).
+    kind='' - окончателни фактури, 'advance' - авансови."""
     conn = db.connect()
     try:
         rows = conn.execute(
             """SELECT i.related_id, i.number FROM invoices i
                JOIN invoices p ON p.id = i.related_id
                WHERE i.doc_type='invoice' AND p.doc_type='proforma'
-                 AND i.status != 'cancelled'"""
+                 AND i.status != 'cancelled' AND COALESCE(i.invoice_kind, '') = ?""",
+            (kind,),
         ).fetchall()
         return {r["related_id"]: r["number"] for r in rows}
+    finally:
+        conn.close()
+
+
+def advance_invoices(proforma_id=None, order_id=None, exclude_id=None):
+    """Авансовите фактури (неанулирани) по проформа или по поръчка, с
+    данъчната им основа - за приспадане в окончателната фактура."""
+    if proforma_id is None and order_id is None:
+        return []
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            """SELECT * FROM invoices
+               WHERE doc_type='invoice' AND invoice_kind='advance' AND status != 'cancelled'
+                 AND (related_id IS ? OR order_id IS ?) AND id IS NOT ?
+               ORDER BY issue_date, id""",
+            (proforma_id if proforma_id is not None else -1,
+             order_id if order_id is not None else -1, exclude_id),
+        ).fetchall()
+        result = []
+        for inv in rows:
+            lines = conn.execute(
+                "SELECT qty, unit_price FROM invoice_lines WHERE invoice_id=?", (inv["id"],)
+            ).fetchall()
+            result.append({"invoice": inv, **invoice_totals(inv, lines)})
+        return result
     finally:
         conn.close()
 

@@ -129,10 +129,14 @@ class InvoicesTab(QWidget):
         pdf_btn.clicked.connect(lambda: self.make_pdf("invoice"))
         ci_btn = QPushButton("Commercial Invoice PDF")
         ci_btn.clicked.connect(lambda: self.make_pdf("commercial"))
-        self.from_proforma_btn = QPushButton("→ Фактура от проформата")
+        self.from_proforma_btn = QPushButton("→ Фактура от проформата ▾")
         self.from_proforma_btn.setToolTip(
             "Издава фактура с данните, редовете и цените от избраната проформа")
-        self.from_proforma_btn.clicked.connect(self.invoice_from_proforma)
+        proforma_menu = QMenu(self)
+        proforma_menu.addAction("Фактура (окончателна)", self.invoice_from_proforma)
+        proforma_menu.addAction("Авансова фактура (само аванса)",
+                                lambda: self.invoice_from_proforma(advance=True))
+        self.from_proforma_btn.setMenu(proforma_menu)
         self.from_proforma_btn.setEnabled(False)
         pay_btn = QPushButton("Плащания…")
         pay_btn.clicked.connect(self.payments)
@@ -198,6 +202,7 @@ class InvoicesTab(QWidget):
         query = self.search_edit.text().strip().lower()
         today = date.today().isoformat()
         self.invoiced = models.invoiced_proformas()
+        self.advance_invoiced = models.invoiced_proformas("advance")
         rows = []
         for e in entries:
             inv = e["invoice"]
@@ -206,7 +211,8 @@ class InvoicesTab(QWidget):
             remaining = round(e["total"] - e["paid"], 2)
             # проформа, по която вече има фактура, не се плаща отделно
             payable = (inv["doc_type"] in ("invoice", "proforma", "debit_note")
-                       and inv["status"] != "cancelled" and inv["id"] not in self.invoiced)
+                       and inv["status"] != "cancelled" and inv["id"] not in self.invoiced
+                       and inv["id"] not in self.advance_invoiced)
             if self.unpaid_check.isChecked() and not (payable and remaining > 0.005):
                 continue
             rows.append((e, remaining, payable))
@@ -218,10 +224,15 @@ class InvoicesTab(QWidget):
             cancelled = inv["status"] == "cancelled"
             regime = VAT_REGIMES.get(inv["vat_regime"] or "", ("",))[0]
             invoiced = self.invoiced.get(inv["id"])
+            advance_no = self.advance_invoiced.get(inv["id"])
             status = "Анулирана" if cancelled else f"Фактурирана ({invoiced.lstrip('0')})" if invoiced else (
+                f"Аванс фактуриран ({advance_no.lstrip('0')})" if advance_no else "") or (
                 "Платена" if payable and remaining <= 0.005 else
                 ("Частично" if payable and e["paid"] > 0 else ("Неплатена" if payable else "")))
-            values = [DOC_TYPES[inv["doc_type"]][0], inv["number"], pdf.fmt_date(inv["issue_date"]),
+            kind = DOC_TYPES[inv["doc_type"]][0]
+            if inv["invoice_kind"] == "advance":
+                kind += " (аванс)"
+            values = [kind, inv["number"], pdf.fmt_date(inv["issue_date"]),
                       inv["buyer_name"] or "", inv["buyer_country"] or "", inv["order_number"] or "",
                       regime, pdf.fmt_money(e["total"]), inv["currency"] or "",
                       pdf.fmt_money(e["paid"]) if payable else "",
@@ -330,7 +341,7 @@ class InvoicesTab(QWidget):
         ) == QMessageBox.Yes:
             models.set_order_payment_status(inv["order_id"], new_status)
 
-    def invoice_from_proforma(self):
+    def invoice_from_proforma(self, advance=False):
         invoice_id = self._selected_id()
         if invoice_id is None:
             return
@@ -338,14 +349,21 @@ class InvoicesTab(QWidget):
         if inv["doc_type"] != "proforma":
             QMessageBox.information(self, "Не е проформа", "Изберете проформа фактура.")
             return
-        if invoice_id in self.invoiced:
+        if advance and invoice_id in self.advance_invoiced:
+            if QMessageBox.question(
+                self, "Вече има авансова фактура",
+                f"По тази проформа вече е издадена авансова фактура № "
+                f"{self.advance_invoiced[invoice_id]}.\nДа издам ли още една?",
+            ) != QMessageBox.Yes:
+                return
+        if not advance and invoice_id in self.invoiced:
             if QMessageBox.question(
                 self, "Вече има фактура",
                 f"По тази проформа вече е издадена фактура № {self.invoiced[invoice_id]}.\n"
                 "Да издам ли още една?",
             ) != QMessageBox.Yes:
                 return
-        dlg = InvoiceDialog(self, doc_type="invoice", source_id=invoice_id)
+        dlg = InvoiceDialog(self, doc_type="invoice", source_id=invoice_id, advance=advance)
         if dlg.exec():
             payments = models.list_payments(invoice_id)
             if payments:

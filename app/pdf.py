@@ -217,6 +217,10 @@ def _party_block(title: str, rows) -> str:
             f'<tr><td colspan="2" bgcolor="{SHADE}"><b>{title}</b></td></tr>{body}</table>')
 
 
+def is_advance(inv) -> bool:
+    return "invoice_kind" in inv.keys() and (inv["invoice_kind"] or "") == "advance"
+
+
 def advance_percent(inv) -> float:
     """Процент авансово плащане - само при проформа."""
     if inv["doc_type"] != "proforma" or "advance_percent" not in inv.keys():
@@ -251,6 +255,9 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
     doc_type = inv["doc_type"]
     title_bg, title_en = DOC_TYPES[doc_type]
     title = L(title_bg.upper(), title_en.upper())
+    if is_advance(inv):
+        title += '<br><span style="font-size:11pt;">' + L(
+            "за авансово плащане", "for advance payment") + "</span>"
     currency = inv["currency"] or "EUR"
     totals = models.invoice_totals(inv, lines)
 
@@ -428,6 +435,8 @@ def invoice_copies_html(inv, lines, cfg) -> str:
 
 def commercial_html(inv, lines, cfg: dict) -> str:
     currency = inv["currency"] or "EUR"
+    # приспаднатият аванс не намалява митническата стойност на стоката
+    lines = [l for l in lines if (l["unit_price"] or 0) >= 0]
     totals = models.invoice_totals(inv, lines)
     title = "COMMERCIAL INVOICE"
     exporter = _party_block("EXPORTER / SHIPPER", [

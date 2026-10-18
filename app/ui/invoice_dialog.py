@@ -23,6 +23,7 @@ LINE_COLS = ["Описание (BG)", "Description (EN)", "Мярка", "К-во
 COL_DESC, COL_DESC_EN, COL_UNIT, COL_QTY, COL_PRICE, COL_AMOUNT, COL_HS, COL_ORIGIN = range(8)
 
 TAX_DOC_TYPES = ("invoice", "credit_note", "debit_note")
+ADVANCE_DEDUCTION_HS = ""  # редовете за приспадане на аванс нямат HS код
 VARIANTS_ROLE = Qt.UserRole + 1
 
 
@@ -123,12 +124,16 @@ class InvoiceDialog(QDialog):
     order_id        - нов документ по поръчка (клиент + огледала)
     source_id       - нов документ, копиран от друг (проформа -> фактура,
                       фактура -> кредитно известие и т.н.)
+    advance         - авансова фактура по проформа source_id (един ред с
+                      аванса); без него фактура от проформа приспада вече
+                      издадените авансови фактури
     """
 
     def __init__(self, parent=None, invoice_id=None, doc_type="invoice",
-                 order_id=None, source_id=None):
+                 order_id=None, source_id=None, advance=False):
         super().__init__(parent)
         self.invoice_id = invoice_id
+        self.invoice_kind = "advance" if advance else ""
         self.related_id = None
         self.order_id = order_id
         self.client_id = None
@@ -177,6 +182,11 @@ class InvoiceDialog(QDialog):
             self.related_id = source_id
             if doc_type in ("credit_note", "debit_note"):
                 self.related_edit.setText(inv["number"])
+            if inv["doc_type"] == "proforma" and doc_type == "invoice":
+                if advance:
+                    self._make_advance_lines(inv, lines)
+                else:
+                    self._add_advance_deductions(proforma_id=source_id, order_id=inv["order_id"])
         else:
             self._set_new_doc_type(doc_type)
             self.currency_combo.setCurrentText(self.cfg.get("default_currency") or "EUR")
@@ -460,10 +470,42 @@ class InvoiceDialog(QDialog):
         for line in mirror_lines(mirrors, self.cfg, self._customs()):
             self.add_line(line)
         self.payment_combo.setCurrentIndex(self.payment_combo.findData("bank"))
+        if self.type_combo.currentData() == "invoice":
+            self._add_advance_deductions(order_id=order_id)
+
+    def _make_advance_lines(self, proforma, lines):
+        """Авансова фактура: вместо редовете на проформата - един ред с аванса
+        (основата без ДДС x процента; ДДС се начислява отгоре)."""
+        percent = proforma["advance_percent"] or 50
+        base = models.invoice_totals(proforma, lines)["base"]
+        self.lines_table.setRowCount(0)
+        date_text = pdf.fmt_date(proforma["issue_date"])
+        self.add_line({
+            "description": f"Авансово плащане {pdf.fmt_qty(percent)}% по проформа фактура "
+                           f"№ {proforma['number']} от {date_text}",
+            "description_en": f"Advance payment {pdf.fmt_qty(percent)}% under proforma invoice "
+                              f"No {proforma['number']} dated {date_text}",
+            "unit": "", "qty": 1, "unit_price": round(base * percent / 100, 2),
+            "hs_code": ADVANCE_DEDUCTION_HS, "origin": "",
+        })
+
+    def _add_advance_deductions(self, proforma_id=None, order_id=None):
+        """Окончателна фактура: приспада авансовите фактури с отрицателен ред."""
+        for entry in models.advance_invoices(proforma_id, order_id, self.invoice_id):
+            adv = entry["invoice"]
+            date_text = pdf.fmt_date(adv["issue_date"])
+            number = adv["number"]
+            self.add_line({
+                "description": f"Приспадане на аванс по фактура № {number} от {date_text}",
+                "description_en": f"Less advance payment, invoice No {number} dated {date_text}",
+                "unit": "", "qty": 1, "unit_price": -entry["base"],
+                "hs_code": ADVANCE_DEDUCTION_HS, "origin": "",
+            })
 
     def _load_invoice(self, inv, lines, keep_identity):
         self.type_combo.setCurrentIndex(self.type_combo.findData(inv["doc_type"]))
         if keep_identity:
+            self.invoice_kind = inv["invoice_kind"] or ""
             self.number_edit.setText(inv["number"])
             self.issue_date.setDate(_qdate(inv["issue_date"]))
             self.tax_date.setDate(_qdate(inv["tax_date"] or inv["issue_date"]))
@@ -584,6 +626,8 @@ class InvoiceDialog(QDialog):
 
     def _update_title(self):
         bg, _en = DOC_TYPES[self.type_combo.currentData()]
+        if self.invoice_kind == "advance":
+            bg += " (авансова)"
         self.setWindowTitle(f"{bg} № {self.number_edit.text()}")
 
     def _customs(self) -> bool:
@@ -819,6 +863,7 @@ class InvoiceDialog(QDialog):
             "origin_declaration": self.origin_edit.toPlainText().strip() if self.origin_check.isChecked() else "",
             "notes": self.notes_edit.toPlainText().strip(),
             "advance_percent": self._advance_percent() or None,
+            "invoice_kind": self.invoice_kind if doc_type == "invoice" else "",
         }
         self.invoice_id = models.save_invoice(self.invoice_id, fields, lines)
         self._sync_order(doc_type, order_id, number)
@@ -854,7 +899,7 @@ class InvoiceDialog(QDialog):
         return client_id
 
     def _sync_order(self, doc_type, order_id, number):
-        if doc_type != "invoice" or order_id is None:
+        if doc_type != "invoice" or order_id is None or self.invoice_kind == "advance":
             return
         order, _m = models.get_order(order_id)
         amount = f"{self.recalc():.2f} {self.currency_combo.currentText()}"
