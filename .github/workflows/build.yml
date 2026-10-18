@@ -53,6 +53,7 @@ jobs:
         with:
           name: AstroReflectOrders-Setup-${{ steps.version.outputs.version }}
           path: dist_installer\*.exe
+          retention-days: 14
 
       - name: Create GitHub Release
         if: github.ref_type == 'tag'
