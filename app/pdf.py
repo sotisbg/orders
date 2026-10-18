@@ -1,0 +1,626 @@
+"""Генериране на PDF документи: фактури (BG / EN / двуезични), проформи,
+кредитни известия, Commercial Invoice и справки. Без външни библиотеки -
+HTML се рендира през QTextDocument и се печата в PDF чрез QPrinter."""
+import csv
+import os
+import re
+from datetime import date
+from html import escape
+
+from PySide6.QtCore import QMarginsF, QSizeF, QUrl
+from PySide6.QtGui import QFont, QGuiApplication, QPageLayout, QPageSize, QTextDocument
+from PySide6.QtPrintSupport import QPrinter
+
+from app import models, settings
+from app.company import (
+    DOC_TYPES, EXPORT_REASONS, PAYMENT_METHODS, VAT_REGIMES, amount_in_words,
+)
+from app.statuses import STATUS_LABELS
+
+BORDER = "#9e9e9e"
+SHADE = "#eef2f6"
+
+
+# ---------- общи помощни ----------
+
+def render_pdf(html: str, path: str, landscape: bool = False) -> str:
+    printer = QPrinter(QPrinter.HighResolution)
+    printer.setOutputFormat(QPrinter.PdfFormat)
+    printer.setOutputFileName(path)
+    printer.setPageLayout(QPageLayout(
+        QPageSize(QPageSize.A4),
+        QPageLayout.Landscape if landscape else QPageLayout.Portrait,
+        QMarginsF(12, 10, 12, 10), QPageLayout.Millimeter,
+    ))
+    doc = QTextDocument()
+    doc.setDefaultFont(QFont("Arial", 9))
+    doc.setDocumentMargin(0)
+    doc.setHtml(html)
+    # QTextDocument реди в екранни пиксели (шрифтът в pt се смята по
+    # екранния DPI), затова ширината на листа също трябва да е в екранни
+    # пиксели - иначе текстът излиза едър и не се побира на страница.
+    screen = QGuiApplication.primaryScreen()
+    dpi = screen.logicalDotsPerInchX() if screen else 96
+    doc.setPageSize(QSizeF(printer.pageRect(QPrinter.Point).size()) * (dpi / 72))
+    doc.print_(printer)
+    return path
+
+
+def open_file(path: str) -> None:
+    try:
+        os.startfile(path)  # type: ignore[attr-defined]
+    except (AttributeError, OSError):
+        pass
+
+
+def fmt_money(x) -> str:
+    x = x or 0
+    sign = "-" if x < 0 else ""
+    return sign + f"{abs(x):,.2f}".replace(",", " ")
+
+
+def fmt_qty(x) -> str:
+    x = x or 0
+    return str(int(x)) if float(x).is_integer() else f"{x:g}"
+
+
+def fmt_date(iso: str) -> str:
+    if not iso:
+        return ""
+    try:
+        y, m, d = iso[:10].split("-")
+        return f"{d}.{m}.{y}"
+    except ValueError:
+        return iso
+
+
+def safe_filename(text: str) -> str:
+    return re.sub(r'[\\/:*?"<>|]+', "_", text or "").strip() or "document"
+
+
+def _e(text) -> str:
+    return escape(str(text or "")).replace("\n", "<br>")
+
+
+class Lang:
+    """Избира текст според езика на документа: bg, en или двуезично."""
+
+    def __init__(self, lang: str):
+        self.lang = lang if lang in ("bg", "en", "bgen") else "bg"
+
+    def __call__(self, bg: str, en: str) -> str:
+        if self.lang == "bg":
+            return bg
+        if self.lang == "en":
+            return en
+        return f"{bg} / <i>{en}</i>" if bg != en else bg
+
+    def pick(self, bg: str, en: str, sep: str = "<br>") -> str:
+        """Стойност от настройките/данните, налична на двата езика."""
+        if self.lang == "en":
+            return en or bg
+        if self.lang == "bgen" and en and en != bg:
+            return f"{bg}{sep}<i>{en}</i>" if bg else en
+        return bg or en
+
+
+UNITS_EN = {"бр.": "pcs", "бр": "pcs", "к-т": "set", "комплект": "set",
+            "услуга": "service", "кг": "kg", "м": "m"}
+
+
+def unit_text(unit: str, lang: str) -> str:
+    unit = unit or ""
+    en = UNITS_EN.get(unit.strip().lower(), unit)
+    if lang == "en":
+        return en
+    if lang == "bgen" and en != unit:
+        return f"{unit} / {en}"
+    return unit
+
+
+def vat_reason_text(inv, lang: str) -> str:
+    """Основанието се пази на български; английският текст идва от ДДС режима."""
+    bg = inv["vat_reason"] or ""
+    regime = VAT_REGIMES.get(inv["vat_regime"] or "")
+    en = regime[3] if regime and regime[2] and bg == regime[2] else ""
+    if lang == "en":
+        return en or bg
+    if lang == "bgen" and en:
+        return f"{bg} / <i>{en}</i>"
+    return bg
+
+
+def _page_break(html_parts):
+    return '<p style="page-break-before: always; margin:0;"></p>'.join(html_parts)
+
+
+def _logo(cfg) -> str:
+    path = cfg.get("logo_path") or ""
+    if path and os.path.isfile(path):
+        return f'<img src="{QUrl.fromLocalFile(path).toString()}" height="55">'
+    return ""
+
+
+def _to_eur(amount: float, inv) -> float:
+    if (inv["currency"] or "EUR") == "EUR":
+        return amount
+    return round(amount * (inv["exchange_rate"] or 0), 2)
+
+
+# ---------- фактура / проформа / известие ----------
+
+def _party_block(title: str, rows) -> str:
+    body = "".join(
+        f'<tr><td style="color:#555;" width="30%">{label}</td><td><b>{value}</b></td></tr>'
+        for label, value in rows if value
+    )
+    return (f'<table width="100%" cellspacing="0" cellpadding="3" '
+            f'style="border:1px solid {BORDER};">'
+            f'<tr><td colspan="2" bgcolor="{SHADE}"><b>{title}</b></td></tr>{body}</table>')
+
+
+def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
+    L = Lang(inv["language"])
+    doc_type = inv["doc_type"]
+    title_bg, title_en = DOC_TYPES[doc_type]
+    title = L(title_bg.upper(), title_en.upper())
+    currency = inv["currency"] or "EUR"
+    totals = models.invoice_totals(inv, lines)
+
+    # горна част: лого + фирма | заглавие + номер
+    seller_name = L.pick(cfg["company_name"], cfg["company_name_en"])
+    head = (
+        '<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+        f'<td width="55%" valign="top">{_logo(cfg)}'
+        f'<div style="font-size:13pt;"><b>{seller_name}</b></div></td>'
+        '<td width="45%" align="right" valign="top">'
+        f'<div style="font-size:17pt; color:#1f3b5a;"><b>{title}</b></div>'
+        f'<div style="font-size:12pt;">№ <b>{_e(inv["number"])}</b></div>'
+        f'<div style="font-size:10pt; color:#555;">{copy_label}</div>'
+        '</td></tr></table>'
+    )
+
+    dates = [(L("Дата на издаване", "Date of issue"), fmt_date(inv["issue_date"]))]
+    if doc_type != "proforma":
+        dates.append((L("Дата на данъчното събитие", "Date of supply"), fmt_date(inv["tax_date"])))
+    if inv["due_date"]:
+        dates.append((L("Срок за плащане", "Payment due"), fmt_date(inv["due_date"])))
+    place = L.pick(cfg["place_of_issue"], cfg["place_of_issue_en"], " / ")
+    if place:
+        dates.append((L("Място на издаване", "Place of issue"), place))
+    if inv["order_number"]:
+        dates.append((L("По поръчка №", "Order No"), _e(inv["order_number"])))
+    if doc_type in ("credit_note", "debit_note") and inv["related_number"]:
+        dates.append((L("Към фактура №", "To invoice No"),
+                      f'{_e(inv["related_number"])} / {fmt_date(inv["related_date"])}'))
+    dates_html = '<table cellspacing="0" cellpadding="2">' + "".join(
+        f'<tr><td style="color:#555;">{k}:</td><td><b>{v}</b></td></tr>' for k, v in dates
+    ) + "</table>"
+
+    buyer = _party_block(L("ПОЛУЧАТЕЛ", "BUYER"), [
+        (L("Име", "Name"), _e(inv["buyer_name"])),
+        (L("Адрес", "Address"), _e(", ".join(x for x in (
+            inv["buyer_address"], inv["buyer_city"], inv["buyer_country"]) if x))),
+        (L("ЕИК / ID №", "Company ID"), _e(inv["buyer_eik"])),
+        (L("ДДС №", "VAT No"), _e(inv["buyer_vat"])),
+        (L("МОЛ", "Represented by"), _e(inv["buyer_mol"])),
+        (L("Контакт", "Contact"), _e(inv["buyer_contact"])),
+    ])
+    seller = _party_block(L("ДОСТАВЧИК", "SUPPLIER"), [
+        (L("Име", "Name"), seller_name),
+        (L("Адрес", "Address"), L.pick(
+            _e(", ".join(x for x in (cfg["address"], cfg["city"], cfg["country"]) if x)),
+            _e(", ".join(x for x in (cfg["address_en"] or cfg["address"],
+                                     cfg["city_en"] or cfg["city"],
+                                     cfg["country_en"] or cfg["country"]) if x)))),
+        (L("ЕИК", "Company ID"), _e(cfg["eik"])),
+        (L("ДДС №", "VAT No"), _e(cfg["vat_number"])),
+        (L("МОЛ", "Represented by"), L.pick(cfg["mol"], cfg["mol_en"])),
+        (L("Тел. / e-mail", "Phone / e-mail"), _e(" / ".join(
+            x for x in (cfg["phone"], cfg["email"]) if x))),
+    ])
+    parties = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+               f'<td width="49%" valign="top">{buyer}</td><td width="2%"></td>'
+               f'<td width="49%" valign="top">{seller}</td></tr></table>')
+
+    # редове
+    th = f'bgcolor="{SHADE}" style="border:1px solid {BORDER};"'
+    td = f'style="border:1px solid {BORDER};"'
+    rows_html = (
+        f'<tr><th {th} width="4%">№</th>'
+        f'<th {th} align="left">{L("Описание на стоката / услугата", "Description")}</th>'
+        f'<th {th} width="7%">{L("Мярка", "Unit")}</th>'
+        f'<th {th} width="7%">{L("К-во", "Qty")}</th>'
+        f'<th {th} width="13%">{L("Ед. цена", "Unit price")}</th>'
+        f'<th {th} width="14%">{L("Стойност", "Amount")}</th></tr>'
+    )
+    for i, line in enumerate(lines, start=1):
+        amount = (line["qty"] or 0) * (line["unit_price"] or 0)
+        desc = L.pick(_e(line["description"]), _e(line["description_en"]))
+        rows_html += (
+            f'<tr><td {td} align="center">{i}</td><td {td}>{desc}</td>'
+            f'<td {td} align="center">{_e(unit_text(line["unit"], L.lang))}</td>'
+            f'<td {td} align="right">{fmt_qty(line["qty"])}</td>'
+            f'<td {td} align="right">{fmt_money(line["unit_price"])}</td>'
+            f'<td {td} align="right">{fmt_money(amount)}</td></tr>'
+        )
+    items = (f'<table width="100%" cellspacing="0" cellpadding="4" '
+             f'style="border-collapse:collapse;">{rows_html}</table>')
+
+    # суми
+    rate = inv["vat_rate"] or 0
+    sums = [
+        (L("Данъчна основа", "Tax base"), fmt_money(totals["base"])),
+        (L(f"ДДС {fmt_qty(rate)}%", f"VAT {fmt_qty(rate)}%"), fmt_money(totals["vat"])),
+        (f'<b>{L("Сума за плащане", "Total amount")}</b>',
+         f'<b>{fmt_money(totals["total"])} {currency}</b>'),
+    ]
+    if currency != "EUR" and inv["exchange_rate"]:
+        sums += [
+            (L("Курс", "Exchange rate"), f'1 {currency} = {inv["exchange_rate"]:g} EUR'),
+            (L("Данъчна основа в EUR", "Tax base in EUR"), fmt_money(_to_eur(totals["base"], inv))),
+            (L("ДДС в EUR", "VAT in EUR"), fmt_money(_to_eur(totals["vat"], inv))),
+        ]
+    sums_html = ('<table cellspacing="0" cellpadding="3" align="right">' + "".join(
+        f'<tr><td align="right">{k}:</td><td align="right" width="120">{v}</td></tr>'
+        for k, v in sums) + "</table>")
+
+    info = []
+    if rate == 0:
+        reason = vat_reason_text(inv, L.lang)
+        if reason:
+            info.append((L("Основание за неначисляване на ДДС", "VAT exemption"), reason))
+    if L.lang == "bgen":
+        info.append(("Словом", amount_in_words(totals["total"], currency, "bg")))
+        info.append(("<i>In words</i>", amount_in_words(totals["total"], currency, "en")))
+    else:
+        info.append((L("Словом", "In words"),
+                     amount_in_words(totals["total"], currency, L.lang)))
+    method = PAYMENT_METHODS.get(inv["payment_method"] or "")
+    if method:
+        info.append((L("Начин на плащане", "Payment method"), L(*method)))
+        if inv["payment_method"] == "bank" and cfg["iban"]:
+            bank = L.pick(cfg["bank"], cfg["bank_en"], " / ")
+            info.append(("IBAN", f'<b>{_e(cfg["iban"])}</b>'
+                         + (f' &nbsp; BIC: <b>{_e(cfg["bic"])}</b>' if cfg["bic"] else "")
+                         + (f" &nbsp; {bank}" if bank else "")))
+            info.append((L("Основание за плащане", "Payment reference"),
+                         f'{L(title_bg, title_en)} {_e(inv["number"])}'))
+    if inv["notes"]:
+        info.append((L("Забележка", "Notes"), _e(inv["notes"])))
+    info_html = '<table cellspacing="0" cellpadding="2" width="100%">' + "".join(
+        f'<tr><td valign="top" style="color:#555;" width="30%">{k}:</td><td>{v}</td></tr>'
+        for k, v in info) + "</table>"
+
+    if doc_type == "proforma":
+        notice = L("Проформата не е данъчен документ. Фактура се издава след плащане.",
+                   "This proforma invoice is not a tax document. "
+                   "The invoice will be issued upon payment.")
+    else:
+        notice = L("Подписът и печатът не са задължителни реквизити на фактурата "
+                   "(чл. 114 от ЗДДС).",
+                   "Signature and stamp are not mandatory requisites of the invoice "
+                   "(Art. 114 Bulgarian VAT Act).")
+    issued_by = L.pick(cfg["issued_by"], cfg["issued_by_en"])
+    signatures = (
+        '<table width="100%" cellspacing="0" cellpadding="2"><tr>'
+        f'<td width="50%">{L("Получател", "Received by")}: ...............................</td>'
+        f'<td width="50%" align="right">{L("Съставил", "Issued by")}: <b>{issued_by}</b>'
+        ' ...............................</td></tr></table>'
+    )
+    footer = f'<p style="font-size:7pt; color:#777;">{notice}'
+    if cfg.get("invoice_footer"):
+        footer += "<br>" + _e(cfg["invoice_footer"])
+    footer += "</p>"
+
+    return (f"{head}<br>{dates_html}<br>{parties}<br>{items}<br>{sums_html}"
+            f'<br clear="all"><br>{info_html}<br><br>{signatures}{footer}')
+
+
+def invoice_copies_html(inv, lines, cfg) -> str:
+    L = Lang(inv["language"])
+    if inv["doc_type"] == "proforma":
+        return invoice_html(inv, lines, cfg)
+    try:
+        copies = max(1, int(cfg.get("copies") or 2))
+    except ValueError:
+        copies = 2
+    labels = [L("ОРИГИНАЛ", "ORIGINAL")] + [L("КОПИЕ", "COPY")] * (copies - 1)
+    if inv["status"] == "cancelled":
+        labels = [f'<span style="color:#c62828;"><b>{L("АНУЛИРАНА", "CANCELLED")}</b></span>']
+    return _page_break([invoice_html(inv, lines, cfg, label) for label in labels])
+
+
+# ---------- Commercial Invoice ----------
+
+def commercial_html(inv, lines, cfg: dict) -> str:
+    currency = inv["currency"] or "EUR"
+    totals = models.invoice_totals(inv, lines)
+    title = "COMMERCIAL INVOICE"
+    exporter = _party_block("EXPORTER / SHIPPER", [
+        ("Name", _e(cfg["company_name_en"] or cfg["company_name"])),
+        ("Address", _e(", ".join(x for x in (
+            cfg["address_en"] or cfg["address"], cfg["city_en"] or cfg["city"],
+            cfg["country_en"] or "Bulgaria") if x))),
+        ("VAT No", _e(cfg["vat_number"])),
+        ("EORI No", _e(cfg["eori"])),
+        ("Phone / e-mail", _e(" / ".join(x for x in (cfg["phone"], cfg["email"]) if x))),
+    ])
+    consignee_addr = inv["ship_to"] or ", ".join(
+        x for x in (inv["buyer_address"], inv["buyer_city"], inv["buyer_country"]) if x)
+    consignee = _party_block("CONSIGNEE / BUYER", [
+        ("Name", _e(inv["buyer_name"])),
+        ("Address", _e(consignee_addr)),
+        ("VAT / Tax ID", _e(inv["buyer_vat"] or inv["buyer_eik"])),
+        ("Contact", _e(inv["buyer_contact"])),
+    ])
+    if inv["ship_to"]:
+        consignee += "<br>" + _party_block("BILL TO", [
+            ("Address", _e(", ".join(x for x in (
+                inv["buyer_address"], inv["buyer_city"], inv["buyer_country"]) if x))),
+        ])
+
+    ref = inv["number"]
+    details = [
+        ("Invoice No", _e(ref)),
+        ("Date", fmt_date(inv["issue_date"])),
+        ("Order No", _e(inv["order_number"])),
+        ("Country of origin", "Bulgaria (EU)"),
+        ("Country of destination", _e(inv["buyer_country"])),
+        ("Incoterms® 2020", _e(" ".join(x for x in (inv["incoterms"], inv["incoterms_place"]) if x))),
+        ("Transport / carrier", _e(inv["transport"])),
+        ("Tracking / AWB No", _e(inv["tracking"])),
+        ("Number of packages", _e(inv["packages"] or "")),
+        ("Gross weight", f'{inv["gross_kg"]:g} kg' if inv["gross_kg"] else ""),
+        ("Net weight", f'{inv["net_kg"]:g} kg' if inv["net_kg"] else ""),
+        ("Dimensions", _e(inv["dimensions"])),
+        ("Reason for export", _e(inv["export_reason"] or EXPORT_REASONS[0])),
+        ("Currency", currency),
+    ]
+    half = (len(details) + 1) // 2
+    det_rows = ""
+    for left, right in zip(details[:half], details[half:] + [("", "")]):
+        det_rows += (f'<tr><td style="color:#555;">{left[0]}:</td><td><b>{left[1]}</b></td>'
+                     f'<td style="color:#555;">{right[0] + ":" if right[0] else ""}</td>'
+                     f'<td><b>{right[1]}</b></td></tr>')
+    det_html = f'<table width="100%" cellspacing="0" cellpadding="2">{det_rows}</table>'
+
+    th = f'bgcolor="{SHADE}" style="border:1px solid {BORDER};"'
+    td = f'style="border:1px solid {BORDER};"'
+    rows_html = (
+        f'<tr><th {th} width="4%">#</th><th {th} align="left">Full description of goods</th>'
+        f'<th {th} width="11%">HS code</th><th {th} width="7%">Origin</th>'
+        f'<th {th} width="6%">Qty</th><th {th} width="7%">Unit</th>'
+        f'<th {th} width="12%">Unit value</th><th {th} width="13%">Total value</th></tr>'
+    )
+    total_qty = 0
+    for i, line in enumerate(lines, start=1):
+        amount = (line["qty"] or 0) * (line["unit_price"] or 0)
+        total_qty += line["qty"] or 0
+        rows_html += (
+            f'<tr><td {td} align="center">{i}</td>'
+            f'<td {td}>{_e(line["description_en"] or line["description"])}</td>'
+            f'<td {td} align="center">{_e(line["hs_code"])}</td>'
+            f'<td {td} align="center">{_e(line["origin"])}</td>'
+            f'<td {td} align="right">{fmt_qty(line["qty"])}</td>'
+            f'<td {td} align="center">{_e(unit_text(line["unit"], "en"))}</td>'
+            f'<td {td} align="right">{fmt_money(line["unit_price"])}</td>'
+            f'<td {td} align="right">{fmt_money(amount)}</td></tr>'
+        )
+    rows_html += (
+        f'<tr><td {td} colspan="4" align="right"><b>Total</b></td>'
+        f'<td {td} align="right"><b>{fmt_qty(total_qty)}</b></td><td {td}></td><td {td}></td>'
+        f'<td {td} align="right"><b>{fmt_money(totals["base"])} {currency}</b></td></tr>'
+    )
+    items = (f'<table width="100%" cellspacing="0" cellpadding="4" '
+             f'style="border-collapse:collapse;">{rows_html}</table>')
+
+    extra = ""
+    if totals["vat"]:
+        extra += (f'<p align="right">VAT {fmt_qty(inv["vat_rate"])}%: {fmt_money(totals["vat"])} '
+                  f'&nbsp; <b>Invoice total: {fmt_money(totals["total"])} {currency}</b></p>')
+    extra += (f'<p><b>Total value in words:</b> '
+              f'{amount_in_words(totals["total"], currency, "en")}</p>')
+    if inv["vat_reason"] and not totals["vat"]:
+        extra += f'<p><b>VAT:</b> {vat_reason_text(inv, "en")}</p>'
+    if inv["origin_declaration"]:
+        extra += f'<p><b>Origin declaration:</b><br>{_e(inv["origin_declaration"])}</p>'
+    if inv["notes"]:
+        extra += f'<p><b>Notes:</b> {_e(inv["notes"])}</p>'
+
+    signer = cfg["issued_by_en"] or cfg["issued_by"]
+    declaration = (
+        "<p>I hereby certify that the information on this invoice is true and correct and "
+        "that the contents of this shipment are as stated above.</p>"
+        '<table width="100%" cellspacing="0" cellpadding="3"><tr>'
+        f'<td>Name: <b>{_e(signer)}</b></td>'
+        f'<td>Place / date: <b>{_e(cfg["place_of_issue_en"] or cfg["city_en"] or cfg["city"])}, '
+        f'{fmt_date(inv["issue_date"])}</b></td>'
+        '<td align="right">Signature / stamp: ...............................</td>'
+        "</tr></table>"
+    )
+    head = (
+        '<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+        f'<td valign="top">{_logo(cfg)}</td>'
+        f'<td align="right" valign="top"><div style="font-size:18pt; color:#1f3b5a;">'
+        f'<b>{title}</b></div><div style="font-size:11pt;">No <b>{_e(ref)}</b></div></td>'
+        "</tr></table>"
+    )
+    parties = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+               f'<td width="49%" valign="top">{exporter}</td><td width="2%"></td>'
+               f'<td width="49%" valign="top">{consignee}</td></tr></table>')
+    return f"{head}<br>{parties}<br>{det_html}<br>{items}{extra}<br>{declaration}"
+
+
+# ---------- запис на документ ----------
+
+def save_invoice_pdf(invoice_id: int, kind: str = "invoice", path: str = "") -> str:
+    inv, lines = models.get_invoice(invoice_id)
+    cfg = models.get_settings()
+    if kind == "commercial":
+        html = commercial_html(inv, lines, cfg)
+        prefix = "CommercialInvoice"
+    else:
+        html = invoice_copies_html(inv, lines, cfg)
+        prefix = {"invoice": "Faktura", "proforma": "Proforma", "credit_note": "KreditnoIzvestie",
+                  "debit_note": "DebitnoIzvestie", "commercial": "CommercialInvoice"}[inv["doc_type"]]
+    if not path:
+        name = safe_filename(f'{prefix}_{inv["number"]}_{inv["buyer_name"]}') + ".pdf"
+        path = os.path.join(settings.pdf_dir(), name)
+    return render_pdf(html, path)
+
+
+# ---------- справки ----------
+
+def _report_head(title: str, date_from: str, date_to: str, cfg) -> str:
+    return (f'<div style="font-size:14pt;"><b>{escape(title)}</b></div>'
+            f'<div style="color:#555;">Период: {fmt_date(date_from)} – {fmt_date(date_to)}'
+            f' &nbsp; | &nbsp; {escape(cfg.get("company_name") or "")}'
+            f' &nbsp; | &nbsp; изготвена на {date.today().strftime("%d.%m.%Y")}</div><br>')
+
+
+def _parse_amount(text) -> float | None:
+    m = re.search(r"-?\d[\d\s]*(?:[.,]\d+)?", str(text or ""))
+    if not m:
+        return None
+    try:
+        return float(m.group().replace(" ", "").replace(",", "."))
+    except ValueError:
+        return None
+
+
+def orders_report_html(date_from: str, date_to: str, by: str = "order_date") -> str:
+    cfg = models.get_settings()
+    orders = sorted(models.list_orders_in_period(date_from, date_to, by),
+                    key=lambda o: o["order"][by] or "")
+    th = f'bgcolor="{SHADE}" style="border:1px solid {BORDER};"'
+    td = f'style="border:1px solid {BORDER};"'
+    rows = (f"<tr><th {th}>№</th><th {th}>Дата на заявка</th><th {th}>Клиент</th>"
+            f"<th {th}>Държава</th><th {th} align='left'>Огледала (статус)</th>"
+            f"<th {th}>Краен срок</th><th {th}>Фактура</th><th {th}>Сума</th>"
+            f"<th {th}>Плащане</th></tr>")
+    n_mirrors = 0
+    total = 0.0
+    for entry in orders:
+        o = entry["order"]
+        mirrors = entry["mirrors"]
+        n_mirrors += len(mirrors)
+        groups = {}
+        for m in mirrors:
+            if m["diameter_mm"] is None:
+                continue
+            label = (f'Ø{m["diameter_mm"]:g}' + (f'×{m["thickness_mm"]:g}' if m["thickness_mm"] else "")
+                     + f' – {STATUS_LABELS.get(m["status"], m["status"])}')
+            groups[label] = groups.get(label, 0) + 1
+        mirror_text = "<br>".join(f"{n}× {label}" if n > 1 else label
+                                  for label, n in groups.items())
+        amount = _parse_amount(o["invoice_amount"])
+        if amount and "%" not in str(o["invoice_amount"]):
+            total += amount
+        rows += (
+            f'<tr><td {td}>{_e(o["order_number"])}</td><td {td}>{fmt_date(o["order_date"])}</td>'
+            f'<td {td}>{_e(o["client_name"])}</td><td {td}>{_e(o["client_country"])}</td>'
+            f'<td {td}>{mirror_text}</td><td {td}>{fmt_date(o["deadline_date"])}</td>'
+            f'<td {td}>{_e(o["invoice_number"])}</td>'
+            f'<td {td} align="right">{_e(o["invoice_amount"])}</td>'
+            f'<td {td}>{_e(o["payment_status"])}</td></tr>'
+        )
+    label = "краен срок" if by == "deadline_date" else "дата на заявка"
+    summary = (f"<p>Поръчки: <b>{len(orders)}</b> &nbsp; Огледала: <b>{n_mirrors}</b>"
+               f" &nbsp; Сума по фактури (числови стойности): <b>{fmt_money(total)}</b></p>")
+    return (_report_head(f"Справка за поръчки (по {label})", date_from, date_to, cfg)
+            + f'<table width="100%" cellspacing="0" cellpadding="3" '
+              f'style="border-collapse:collapse;">{rows}</table>' + summary)
+
+
+SALES_DOC_TYPES = ["invoice", "credit_note", "debit_note"]
+
+
+def sales_rows(date_from: str, date_to: str):
+    """Редове за дневник на продажбите в EUR; кредитните известия са с минус,
+    анулираните - с нулеви суми."""
+    result = []
+    for entry in sorted(models.list_invoices(date_from, date_to, SALES_DOC_TYPES),
+                        key=lambda e: (e["invoice"]["issue_date"] or "", e["invoice"]["number"])):
+        inv = entry["invoice"]
+        sign = -1 if inv["doc_type"] == "credit_note" else 1
+        cancelled = inv["status"] == "cancelled"
+        k = 0 if cancelled else sign
+        result.append({
+            "number": inv["number"],
+            "type": DOC_TYPES[inv["doc_type"]][0] + (" (анулирана)" if cancelled else ""),
+            "date": fmt_date(inv["issue_date"]),
+            "client": inv["buyer_name"] or "",
+            "country": inv["buyer_country"] or "",
+            "vat_no": inv["buyer_vat"] or "",
+            "regime": VAT_REGIMES.get(inv["vat_regime"] or "", ("",))[0],
+            "currency": inv["currency"] or "EUR",
+            "total_cur": k * entry["total"],
+            "base_eur": k * _to_eur(entry["base"], inv),
+            "vat_eur": k * _to_eur(entry["vat"], inv),
+            "total_eur": k * _to_eur(entry["total"], inv),
+            "paid": entry["paid"],
+            "regime_code": inv["vat_regime"] or "",
+        })
+    return result
+
+
+def sales_report_html(date_from: str, date_to: str) -> str:
+    cfg = models.get_settings()
+    data = sales_rows(date_from, date_to)
+    th = f'bgcolor="{SHADE}" style="border:1px solid {BORDER};"'
+    td = f'style="border:1px solid {BORDER};"'
+    rows = (f"<tr><th {th}>Документ №</th><th {th}>Вид</th><th {th}>Дата</th>"
+            f"<th {th}>Клиент</th><th {th}>Държава</th><th {th}>ДДС № на клиента</th>"
+            f"<th {th}>Режим</th><th {th}>Основа EUR</th><th {th}>ДДС EUR</th>"
+            f"<th {th}>Общо EUR</th><th {th}>Платено</th></tr>")
+    by_regime = {}
+    for r in data:
+        rows += (f'<tr><td {td}>{_e(r["number"])}</td><td {td}>{_e(r["type"])}</td>'
+                 f'<td {td}>{r["date"]}</td><td {td}>{_e(r["client"])}</td>'
+                 f'<td {td}>{_e(r["country"])}</td><td {td}>{_e(r["vat_no"])}</td>'
+                 f'<td {td}>{_e(r["regime"])}</td>'
+                 f'<td {td} align="right">{fmt_money(r["base_eur"])}</td>'
+                 f'<td {td} align="right">{fmt_money(r["vat_eur"])}</td>'
+                 f'<td {td} align="right">{fmt_money(r["total_eur"])}</td>'
+                 f'<td {td} align="right">{fmt_money(r["paid"])} {r["currency"]}</td></tr>')
+        agg = by_regime.setdefault(r["regime"], [0.0, 0.0, 0.0, 0])
+        agg[0] += r["base_eur"]
+        agg[1] += r["vat_eur"]
+        agg[2] += r["total_eur"]
+        agg[3] += 1
+    summary = (f'<br><b>Обобщение по ДДС режим</b><table cellspacing="0" cellpadding="3" '
+               f'style="border-collapse:collapse;"><tr><th {th}>Режим</th><th {th}>Бр.</th>'
+               f'<th {th}>Основа EUR</th><th {th}>ДДС EUR</th><th {th}>Общо EUR</th></tr>')
+    grand = [0.0, 0.0, 0.0, 0]
+    for regime, (b, v, t, n) in by_regime.items():
+        summary += (f'<tr><td {td}>{_e(regime)}</td><td {td} align="right">{n}</td>'
+                    f'<td {td} align="right">{fmt_money(b)}</td>'
+                    f'<td {td} align="right">{fmt_money(v)}</td>'
+                    f'<td {td} align="right">{fmt_money(t)}</td></tr>')
+        grand = [grand[0] + b, grand[1] + v, grand[2] + t, grand[3] + n]
+    summary += (f'<tr><td {td}><b>Общо</b></td><td {td} align="right"><b>{grand[3]}</b></td>'
+                f'<td {td} align="right"><b>{fmt_money(grand[0])}</b></td>'
+                f'<td {td} align="right"><b>{fmt_money(grand[1])}</b></td>'
+                f'<td {td} align="right"><b>{fmt_money(grand[2])}</b></td></tr></table>')
+    return (_report_head("Справка за продажбите (фактури и известия)", date_from, date_to, cfg)
+            + f'<table width="100%" cellspacing="0" cellpadding="3" '
+              f'style="border-collapse:collapse;">{rows}</table>' + summary)
+
+
+def export_sales_csv(date_from: str, date_to: str, path: str) -> str:
+    """CSV за счетоводителя - ';' и UTF-8 с BOM, за да се отваря директно в Excel."""
+    columns = [("number", "Документ №"), ("type", "Вид"), ("date", "Дата"),
+               ("client", "Клиент"), ("country", "Държава"), ("vat_no", "ДДС № на клиента"),
+               ("regime", "ДДС режим"), ("currency", "Валута"),
+               ("total_cur", "Общо във валута"), ("base_eur", "Данъчна основа EUR"),
+               ("vat_eur", "ДДС EUR"), ("total_eur", "Общо EUR"), ("paid", "Платено")]
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        writer = csv.writer(f, delimiter=";")
+        writer.writerow([label for _k, label in columns])
+        for r in sales_rows(date_from, date_to):
+            writer.writerow([
+                f"{r[k]:.2f}".replace(".", ",") if isinstance(r[k], float) else r[k]
+                for k, _label in columns
+            ])
+    return path

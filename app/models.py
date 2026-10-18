@@ -43,12 +43,26 @@ def list_clients():
         conn.close()
 
 
-def update_client(client_id: int, name: str, country: str, contact: str) -> None:
+CLIENT_FIELDS = ("name", "country", "contact", "address", "city", "postcode",
+                 "vat_number", "eik", "mol", "email", "phone")
+
+
+def get_client(client_id: int):
+    conn = db.connect()
+    try:
+        return conn.execute("SELECT * FROM clients WHERE id=?", (client_id,)).fetchone()
+    finally:
+        conn.close()
+
+
+def update_client(client_id: int, name: str, country: str, contact: str, **extra) -> None:
+    values = {"name": name, "country": country, "contact": contact}
+    values.update({k: v for k, v in extra.items() if k in CLIENT_FIELDS})
     conn = db.connect()
     try:
         conn.execute(
-            "UPDATE clients SET name=?, country=?, contact=? WHERE id=?",
-            (name, country, contact, client_id),
+            f"UPDATE clients SET {', '.join(f'{k}=?' for k in values)} WHERE id=?",
+            (*values.values(), client_id),
         )
         conn.commit()
     finally:
@@ -390,3 +404,277 @@ def pending_demand_by_diameter():
         return {r["diameter_mm"]: r["n"] for r in rows}
     finally:
         conn.close()
+
+
+# ---------- настройки в базата (фирма, номерация) ----------
+
+def get_settings() -> dict:
+    from app.company import COMPANY_DEFAULTS
+    result = dict(COMPANY_DEFAULTS)
+    conn = db.connect()
+    try:
+        for row in conn.execute("SELECT key, value FROM app_settings"):
+            result[row["key"]] = row["value"]
+        return result
+    finally:
+        conn.close()
+
+
+def get_setting(key: str) -> str:
+    return get_settings().get(key, "")
+
+
+def save_settings(values: dict) -> None:
+    conn = db.connect()
+    try:
+        conn.executemany(
+            "INSERT INTO app_settings (key, value) VALUES (?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            [(k, "" if v is None else str(v)) for k, v in values.items()],
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+# ---------- фактури, проформи, кредитни известия, Commercial Invoice ----------
+
+INVOICE_FIELDS = (
+    "doc_type", "number", "order_id", "client_id", "related_id", "issue_date",
+    "tax_date", "due_date", "language", "currency", "exchange_rate",
+    "vat_regime", "vat_rate", "vat_reason", "payment_method",
+    "buyer_name", "buyer_address", "buyer_city", "buyer_country", "buyer_vat",
+    "buyer_eik", "buyer_mol", "buyer_contact", "ship_to",
+    "incoterms", "incoterms_place", "transport", "tracking", "packages",
+    "gross_kg", "net_kg", "dimensions", "export_reason", "origin_declaration",
+    "notes", "status",
+)
+LINE_FIELDS = ("description", "description_en", "hs_code", "origin", "qty",
+               "unit", "unit_price", "mirror_id")
+
+# Фактурите и известията (кредитни/дебитни) споделят една 10-цифрена поредица;
+# проформите и самостоятелните CI имат свои.
+NUMBER_SEQUENCES = {
+    "invoice": ("invoice", "next_invoice_number"),
+    "credit_note": ("invoice", "next_invoice_number"),
+    "debit_note": ("invoice", "next_invoice_number"),
+    "proforma": ("proforma", "next_proforma_number"),
+    "commercial": ("commercial", "next_commercial_number"),
+}
+
+
+def _sequence_types(doc_type: str):
+    seq = NUMBER_SEQUENCES[doc_type][0]
+    return [t for t, (s, _k) in NUMBER_SEQUENCES.items() if s == seq]
+
+
+def _sequence_numbers(doc_type: str):
+    types = _sequence_types(doc_type)
+    conn = db.connect()
+    try:
+        return conn.execute(
+            f"SELECT id, number FROM invoices WHERE doc_type IN ({','.join('?' * len(types))})",
+            types,
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def next_invoice_number(doc_type: str) -> str:
+    """Следващият свободен номер: по-големият от настроения 'следващ номер'
+    (напр. продължение на ръчния кочан) и последния издаден + 1."""
+    seq, key = NUMBER_SEQUENCES[doc_type]
+    try:
+        start = int(get_setting(key) or 1)
+    except ValueError:
+        start = 1
+    numeric = [int(r["number"]) for r in _sequence_numbers(doc_type)
+               if str(r["number"]).strip().isdigit()]
+    n = max([start] + [x + 1 for x in numeric])
+    return str(n).zfill(10) if seq == "invoice" else str(n)
+
+
+def invoice_number_taken(doc_type: str, number: str, exclude_id=None) -> bool:
+    key = number.strip().lstrip("0")
+    return any(r["number"].strip().lstrip("0") == key and r["id"] != exclude_id
+               for r in _sequence_numbers(doc_type))
+
+
+def save_invoice(invoice_id, fields: dict, lines: list) -> int:
+    values = {k: fields.get(k) for k in INVOICE_FIELDS if k in fields}
+    conn = db.connect()
+    try:
+        if invoice_id is None:
+            values.setdefault("status", "issued")
+            values["created_at"] = datetime.now().isoformat()
+            cur = conn.execute(
+                f"INSERT INTO invoices ({', '.join(values)}) "
+                f"VALUES ({', '.join('?' * len(values))})",
+                tuple(values.values()),
+            )
+            invoice_id = cur.lastrowid
+        else:
+            conn.execute(
+                f"UPDATE invoices SET {', '.join(f'{k}=?' for k in values)} WHERE id=?",
+                (*values.values(), invoice_id),
+            )
+            conn.execute("DELETE FROM invoice_lines WHERE invoice_id=?", (invoice_id,))
+        for pos, line in enumerate(lines, start=1):
+            conn.execute(
+                f"INSERT INTO invoice_lines (invoice_id, pos, {', '.join(LINE_FIELDS)}) "
+                f"VALUES (?, ?, {', '.join('?' * len(LINE_FIELDS))})",
+                (invoice_id, pos, *(line.get(k) for k in LINE_FIELDS)),
+            )
+        conn.commit()
+        return invoice_id
+    finally:
+        conn.close()
+
+
+def get_invoice(invoice_id: int):
+    conn = db.connect()
+    try:
+        inv = conn.execute(
+            """SELECT i.*, o.order_number AS order_number,
+                      r.number AS related_number, r.issue_date AS related_date,
+                      r.doc_type AS related_type
+               FROM invoices i
+               LEFT JOIN orders o ON o.id = i.order_id
+               LEFT JOIN invoices r ON r.id = i.related_id
+               WHERE i.id=?""",
+            (invoice_id,),
+        ).fetchone()
+        lines = conn.execute(
+            "SELECT * FROM invoice_lines WHERE invoice_id=? ORDER BY pos", (invoice_id,)
+        ).fetchall()
+        return inv, lines
+    finally:
+        conn.close()
+
+
+def invoice_totals(inv, lines) -> dict:
+    base = round(sum((l["qty"] or 0) * (l["unit_price"] or 0) for l in lines), 2)
+    rate = inv["vat_rate"] or 0
+    vat = round(base * rate / 100, 2)
+    return {"base": base, "vat": vat, "total": round(base + vat, 2)}
+
+
+def list_invoices(date_from: str = "", date_to: str = "", doc_types=None):
+    """Документи с изчислени суми и платено, най-новите първо."""
+    conn = db.connect()
+    try:
+        sql = """SELECT i.*, o.order_number AS order_number,
+                        r.number AS related_number
+                 FROM invoices i
+                 LEFT JOIN orders o ON o.id = i.order_id
+                 LEFT JOIN invoices r ON r.id = i.related_id WHERE 1=1"""
+        params = []
+        if date_from:
+            sql += " AND i.issue_date >= ?"
+            params.append(date_from)
+        if date_to:
+            sql += " AND i.issue_date <= ?"
+            params.append(date_to)
+        if doc_types:
+            sql += f" AND i.doc_type IN ({','.join('?' * len(doc_types))})"
+            params.extend(doc_types)
+        sql += " ORDER BY i.issue_date DESC, i.id DESC"
+        result = []
+        for inv in conn.execute(sql, params).fetchall():
+            lines = conn.execute(
+                "SELECT qty, unit_price FROM invoice_lines WHERE invoice_id=?", (inv["id"],)
+            ).fetchall()
+            paid = conn.execute(
+                "SELECT COALESCE(SUM(amount), 0) AS s FROM payments WHERE invoice_id=?",
+                (inv["id"],),
+            ).fetchone()["s"]
+            totals = invoice_totals(inv, lines)
+            result.append({"invoice": inv, **totals, "paid": round(float(paid), 2)})
+        return result
+    finally:
+        conn.close()
+
+
+def set_invoice_status(invoice_id: int, status: str) -> None:
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE invoices SET status=? WHERE id=?", (status, invoice_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def delete_invoice(invoice_id: int) -> None:
+    conn = db.connect()
+    try:
+        conn.execute("DELETE FROM payments WHERE invoice_id=?", (invoice_id,))
+        conn.execute("DELETE FROM invoice_lines WHERE invoice_id=?", (invoice_id,))
+        conn.execute("UPDATE invoices SET related_id=NULL WHERE related_id=?", (invoice_id,))
+        conn.execute("DELETE FROM invoices WHERE id=?", (invoice_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def list_payments(invoice_id: int):
+    conn = db.connect()
+    try:
+        return conn.execute(
+            "SELECT * FROM payments WHERE invoice_id=? ORDER BY pay_date, id", (invoice_id,)
+        ).fetchall()
+    finally:
+        conn.close()
+
+
+def add_payment(invoice_id: int, pay_date: str, amount: float, method: str,
+                notes: str = "") -> None:
+    conn = db.connect()
+    try:
+        conn.execute(
+            "INSERT INTO payments (invoice_id, pay_date, amount, method, notes) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (invoice_id, pay_date, amount, method, notes),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def delete_payment(payment_id: int) -> None:
+    conn = db.connect()
+    try:
+        conn.execute("DELETE FROM payments WHERE id=?", (payment_id,))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def set_order_payment_status(order_id: int, payment_status: str) -> None:
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE orders SET payment_status=? WHERE id=?",
+                     (payment_status, order_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def set_order_invoice(order_id: int, invoice_number: str, invoice_amount: str) -> None:
+    conn = db.connect()
+    try:
+        conn.execute(
+            "UPDATE orders SET invoice_number=?, invoice_amount=? WHERE id=?",
+            (invoice_number, invoice_amount, order_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def list_orders_in_period(date_from: str, date_to: str, by: str = "order_date"):
+    """Поръчки, чиято дата (на заявка или краен срок) е в интервала."""
+    column = "deadline_date" if by == "deadline_date" else "order_date"
+    return [
+        o for o in list_orders()
+        if o["order"][column] and date_from <= o["order"][column][:10] <= date_to
+    ]

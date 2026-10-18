@@ -9,7 +9,15 @@ CREATE TABLE IF NOT EXISTS clients (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     country TEXT,
-    contact TEXT
+    contact TEXT,
+    address TEXT,
+    city TEXT,
+    postcode TEXT,
+    vat_number TEXT,
+    eik TEXT,
+    mol TEXT,
+    email TEXT,
+    phone TEXT
 );
 
 CREATE TABLE IF NOT EXISTS suppliers (
@@ -55,18 +63,98 @@ CREATE TABLE IF NOT EXISTS stock (
     notes TEXT,
     UNIQUE(diameter_mm, thickness_mm)
 );
+
+CREATE TABLE IF NOT EXISTS app_settings (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
+-- Фактури, проформи, кредитни известия и самостоятелни Commercial Invoice.
+-- Данните на купувача се копират в документа при издаването му, за да не се
+-- промени вече издадена фактура, ако клиентът бъде редактиран по-късно.
+CREATE TABLE IF NOT EXISTS invoices (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    doc_type TEXT NOT NULL,
+    number TEXT NOT NULL,
+    order_id INTEGER REFERENCES orders(id),
+    client_id INTEGER REFERENCES clients(id),
+    related_id INTEGER REFERENCES invoices(id),
+    issue_date TEXT,
+    tax_date TEXT,
+    due_date TEXT,
+    language TEXT,
+    currency TEXT,
+    exchange_rate REAL,
+    vat_regime TEXT,
+    vat_rate REAL,
+    vat_reason TEXT,
+    payment_method TEXT,
+    buyer_name TEXT,
+    buyer_address TEXT,
+    buyer_city TEXT,
+    buyer_country TEXT,
+    buyer_vat TEXT,
+    buyer_eik TEXT,
+    buyer_mol TEXT,
+    buyer_contact TEXT,
+    ship_to TEXT,
+    incoterms TEXT,
+    incoterms_place TEXT,
+    transport TEXT,
+    tracking TEXT,
+    packages INTEGER,
+    gross_kg REAL,
+    net_kg REAL,
+    dimensions TEXT,
+    export_reason TEXT,
+    origin_declaration TEXT,
+    notes TEXT,
+    status TEXT NOT NULL DEFAULT 'issued',
+    created_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS invoice_lines (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id INTEGER NOT NULL REFERENCES invoices(id),
+    pos INTEGER,
+    description TEXT,
+    description_en TEXT,
+    hs_code TEXT,
+    origin TEXT,
+    qty REAL,
+    unit TEXT,
+    unit_price REAL,
+    mirror_id INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    invoice_id INTEGER NOT NULL REFERENCES invoices(id),
+    pay_date TEXT,
+    amount REAL,
+    method TEXT,
+    notes TEXT
+);
 """
 
 
 def data_dir() -> str:
+    """Папката на приложението на тази машина (settings.json, error.log).
+    Самата база може да е другаде - виж db_path()."""
     base = os.environ.get("APPDATA") or os.path.expanduser("~")
     path = os.path.join(base, "AstroReflectOrders")
     os.makedirs(path, exist_ok=True)
     return path
 
 
-def db_path() -> str:
+def default_db_path() -> str:
     return os.path.join(data_dir(), "orders.db")
+
+
+def db_path() -> str:
+    from app import settings
+    custom = settings.get("db_path")
+    return custom if custom else default_db_path()
 
 
 def connect() -> sqlite3.Connection:
@@ -84,8 +172,12 @@ def _migrate(conn) -> None:
     tables = {row["name"] for row in conn.execute(
         "SELECT name FROM sqlite_master WHERE type='table'"
     )}
-    if "clients" in tables and "contact" not in _column_names(conn, "clients"):
-        conn.execute("ALTER TABLE clients ADD COLUMN contact TEXT")
+    if "clients" in tables:
+        cols = _column_names(conn, "clients")
+        for col in ("contact", "address", "city", "postcode", "vat_number",
+                    "eik", "mol", "email", "phone"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE clients ADD COLUMN {col} TEXT")
 
     if "orders" in tables and "order_number" not in _column_names(conn, "orders"):
         conn.execute("ALTER TABLE orders ADD COLUMN order_number TEXT")
@@ -179,6 +271,45 @@ def backup_to(target_dir: str) -> str:
     dest = os.path.join(target_dir, f"orders_backup_{stamp}.db")
     shutil.copy2(db_path(), dest)
     return dest
+
+
+def prune_backups(target_dir: str, keep: int) -> None:
+    """Пази само последните `keep` автоматични архива в папката."""
+    if keep <= 0 or not os.path.isdir(target_dir):
+        return
+    files = sorted(
+        f for f in os.listdir(target_dir)
+        if f.startswith("orders_backup_") and f.endswith(".db")
+    )
+    for name in files[:-keep]:
+        try:
+            os.remove(os.path.join(target_dir, name))
+        except OSError:
+            pass
+
+
+def move_db_to(target_dir: str) -> str:
+    """Копира текущата база в избрана папка и я прави работна. Старият файл
+    остава на мястото си като резервно копие (не се трие)."""
+    from app import settings
+    os.makedirs(target_dir, exist_ok=True)
+    dest = os.path.join(target_dir, "orders.db")
+    if os.path.abspath(dest) != os.path.abspath(db_path()):
+        if os.path.exists(dest):
+            raise FileExistsError(dest)
+        shutil.copy2(db_path(), dest)
+    settings.set_value("db_path", "" if os.path.abspath(dest) == os.path.abspath(default_db_path()) else dest)
+    init_db()
+    return dest
+
+
+def use_existing_db(path: str) -> None:
+    """Превключва към вече съществуващ .db файл (без копиране)."""
+    from app import settings
+    if not os.path.isfile(path):
+        raise FileNotFoundError(path)
+    settings.set_value("db_path", "" if os.path.abspath(path) == os.path.abspath(default_db_path()) else path)
+    init_db()
 
 
 def restore_from(source_path: str, safety_backup_dir: str) -> str:

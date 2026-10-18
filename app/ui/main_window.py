@@ -2,15 +2,15 @@ import os
 
 from PySide6.QtWidgets import QFileDialog, QMainWindow, QMessageBox, QTabWidget
 
-from app import db
+from app import db, settings
 from app.ui.clients_tab import ClientsTab
+from app.ui.invoices_tab import InvoicesTab
+from app.ui.reports_dialog import ReportsDialog
+from app.ui.settings_dialog import SettingsDialog
 from app.ui.kanban_tab import KanbanTab
 from app.ui.orders_tab import OrdersTab
 from app.ui.stock_tab import StockTab
 from app.ui.suppliers_tab import SuppliersTab
-
-DEFAULT_BACKUP_DIR = r"D:\Pictures\Mirrors\Orders-Backups"
-
 
 class MainWindow(QMainWindow):
     def __init__(self):
@@ -21,11 +21,13 @@ class MainWindow(QMainWindow):
         self.tabs = QTabWidget()
         self.orders_tab = OrdersTab()
         self.kanban_tab = KanbanTab()
+        self.invoices_tab = InvoicesTab()
         self.stock_tab = StockTab()
         self.clients_tab = ClientsTab()
         self.suppliers_tab = SuppliersTab()
         self.tabs.addTab(self.orders_tab, "Поръчки")
         self.tabs.addTab(self.kanban_tab, "Производство (Kanban)")
+        self.tabs.addTab(self.invoices_tab, "Фактури")
         self.tabs.addTab(self.stock_tab, "Склад на заготовки")
         self.tabs.addTab(self.clients_tab, "Клиенти")
         self.tabs.addTab(self.suppliers_tab, "Доставчици")
@@ -42,6 +44,32 @@ class MainWindow(QMainWindow):
         restore_action.triggered.connect(self.restore_from_archive)
         log_action = menu.addAction("Покажи лог за грешки…")
         log_action.triggered.connect(self.show_error_log)
+        menu.addSeparator()
+        settings_action = menu.addAction("Настройки…")
+        settings_action.triggered.connect(self.open_settings)
+        menu.addSeparator()
+        menu.addAction("Изход", self.close)
+
+        reports = self.menuBar().addMenu("Справки")
+        from app.ui.reports_dialog import REPORTS
+        for code, label in REPORTS:
+            reports.addAction(label + "…", lambda c=code: ReportsDialog(self, c).exec())
+
+    def open_settings(self):
+        dlg = SettingsDialog(self)
+        dlg.exec()
+        if dlg.db_changed:
+            self._refresh_all_tabs()
+
+    def closeEvent(self, event):
+        if settings.get("auto_backup_on_exit"):
+            try:
+                target = settings.backup_dir()
+                db.backup_to(target)
+                db.prune_backups(target, int(settings.get("keep_backups") or 0))
+            except OSError as e:
+                QMessageBox.warning(self, "Архив", f"Автоматичният архив не успя:\n{e}")
+        super().closeEvent(event)
 
     def show_error_log(self):
         path = os.path.join(db.data_dir(), "error.log")
@@ -64,7 +92,7 @@ class MainWindow(QMainWindow):
                 widget.refresh()
 
     def backup_locally(self):
-        target = DEFAULT_BACKUP_DIR if os.path.isdir(os.path.dirname(DEFAULT_BACKUP_DIR)) else os.path.expanduser("~")
+        target = settings.backup_dir()
         target_dir = QFileDialog.getExistingDirectory(self, "Папка за архив", target)
         if not target_dir:
             return
@@ -72,7 +100,7 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "Архивирано", f"Записано в:\n{dest}")
 
     def restore_from_archive(self):
-        start_dir = DEFAULT_BACKUP_DIR if os.path.isdir(DEFAULT_BACKUP_DIR) else os.path.expanduser("~")
+        start_dir = settings.backup_dir()
         path, _ = QFileDialog.getOpenFileName(
             self, "Избери архивна база (.db) за възстановяване", start_dir, "SQLite бази (*.db)"
         )
@@ -88,7 +116,7 @@ class MainWindow(QMainWindow):
         ) != QMessageBox.Yes:
             return
 
-        safety_dir = DEFAULT_BACKUP_DIR if os.path.isdir(os.path.dirname(DEFAULT_BACKUP_DIR)) else os.path.expanduser("~")
+        safety_dir = settings.backup_dir()
         try:
             safety_copy = db.restore_from(path, safety_dir)
         except OSError as e:

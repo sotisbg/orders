@@ -7,40 +7,59 @@ from PySide6.QtWidgets import (
 
 from app import models
 
-COLS = ["Клиент", "Държава", "Контакт", "Брой\nпоръчки"]
+COLS = ["Клиент", "Държава", "Контакт", "Брой\nпоръчки", "ДДС №", "Адрес", "E-mail"]
+
+
+CLIENT_FORM = [
+    ("name", "Име / фирма:"),
+    ("country", "Държава:"),
+    ("address", "Адрес:"),
+    ("city", "Град, пощ. код:"),
+    ("vat_number", "ДДС №:"),
+    ("eik", "ЕИК / ID №:"),
+    ("mol", "МОЛ / лице за контакт:"),
+    ("email", "E-mail:"),
+    ("phone", "Телефон:"),
+    ("contact", "Контакт (бележка):"),
+]
 
 
 class EditClientDialog(QDialog):
-    def __init__(self, parent, client_id, name, country, contact):
+    """client_id=None създава нов клиент."""
+
+    def __init__(self, parent, client_id=None):
         super().__init__(parent)
         self.client_id = client_id
         self.setWindowTitle("Клиент")
-        self.setMinimumWidth(420)
+        self.setMinimumWidth(480)
         layout = QFormLayout(self)
 
-        self.name_edit = QLineEdit(name)
-        self.country_edit = QLineEdit(country)
-        self.contact_edit = QLineEdit(contact)
-        for field in (self.name_edit, self.country_edit, self.contact_edit):
-            field.setMinimumWidth(260)
-
-        layout.addRow("Име:", self.name_edit)
-        layout.addRow("Държава:", self.country_edit)
-        layout.addRow("Контакт:", self.contact_edit)
+        client = models.get_client(client_id) if client_id is not None else None
+        self.edits = {}
+        for key, label in CLIENT_FORM:
+            edit = QLineEdit((client[key] if client else "") or "")
+            edit.setMinimumWidth(300)
+            self.edits[key] = edit
+            layout.addRow(label, edit)
+        self.edits["vat_number"].setPlaceholderText("напр. DE123456789 - за фирми в ЕС")
+        self.edits["country"].setPlaceholderText("напр. Germany / България")
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
 
-    def save(self):
-        name = self.name_edit.text().strip()
-        if not name:
+    def accept(self):
+        if not self.edits["name"].text().strip():
+            QMessageBox.warning(self, "Липсва име", "Въведете име на клиента.")
             return
-        models.update_client(
-            self.client_id, name, self.country_edit.text().strip(),
-            self.contact_edit.text().strip(),
-        )
+        super().accept()
+
+    def save(self):
+        values = {k: e.text().strip() for k, e in self.edits.items()}
+        if self.client_id is None:
+            self.client_id = models.find_or_create_client(values["name"], values["country"])
+        models.update_client(self.client_id, **values)
 
 
 class ClientsTab(QWidget):
@@ -49,6 +68,9 @@ class ClientsTab(QWidget):
         layout = QVBoxLayout(self)
 
         toolbar = QHBoxLayout()
+        new_btn = QPushButton("+ Нов клиент")
+        new_btn.clicked.connect(self.new_client)
+        toolbar.addWidget(new_btn)
         edit_btn = QPushButton("Редактирай")
         edit_btn.clicked.connect(self.edit_selected)
         del_btn = QPushButton("Изтрий избрания клиент")
@@ -64,7 +86,7 @@ class ClientsTab(QWidget):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.horizontalHeader().setDefaultAlignment(Qt.AlignCenter)
         self.table.horizontalHeader().setMinimumHeight(42)
-        self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
         self.table.doubleClicked.connect(self.edit_selected)
         layout.addWidget(self.table)
 
@@ -75,7 +97,9 @@ class ClientsTab(QWidget):
         self.table.setRowCount(len(rows))
         for r, entry in enumerate(rows):
             c = entry["client"]
-            values = [c["name"], c["country"] or "", c["contact"] or "", str(entry["order_count"])]
+            address = ", ".join(x for x in (c["address"], c["city"]) if x)
+            values = [c["name"], c["country"] or "", c["contact"] or "", str(entry["order_count"]),
+                      c["vat_number"] or "", address, c["email"] or ""]
             for col, val in enumerate(values):
                 item = QTableWidgetItem(val)
                 item.setData(Qt.UserRole, c["id"])
@@ -87,10 +111,13 @@ class ClientsTab(QWidget):
         if row < 0:
             return
         client_id = self.table.item(row, 0).data(Qt.UserRole)
-        name = self.table.item(row, 0).text()
-        country = self.table.item(row, 1).text()
-        contact = self.table.item(row, 2).text()
-        dlg = EditClientDialog(self, client_id, name, country, contact)
+        dlg = EditClientDialog(self, client_id)
+        if dlg.exec():
+            dlg.save()
+            self.refresh()
+
+    def new_client(self):
+        dlg = EditClientDialog(self)
         if dlg.exec():
             dlg.save()
             self.refresh()

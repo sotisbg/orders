@@ -85,12 +85,20 @@ class OrdersTab(QWidget):
         edit_btn.clicked.connect(self.edit_selected)
         del_btn = QPushButton("Изтрий")
         del_btn.clicked.connect(self.delete_selected)
+        proforma_btn = QPushButton("Проформа…")
+        proforma_btn.setToolTip("Проформа фактура за избраната поръчка")
+        proforma_btn.clicked.connect(lambda: self.issue_document("proforma"))
+        invoice_btn = QPushButton("Фактура…")
+        invoice_btn.setToolTip("Фактура за избраната поръчка")
+        invoice_btn.clicked.connect(lambda: self.issue_document("invoice"))
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Търсене по клиент…")
         self.search_edit.textChanged.connect(self.refresh)
         toolbar.addWidget(new_btn)
         toolbar.addWidget(edit_btn)
         toolbar.addWidget(del_btn)
+        toolbar.addWidget(proforma_btn)
+        toolbar.addWidget(invoice_btn)
         toolbar.addStretch()
         toolbar.addWidget(self.search_edit)
         layout.addLayout(toolbar)
@@ -317,6 +325,14 @@ class OrdersTab(QWidget):
             return
         dlg = OrderDialog(self, order_id)
         if dlg.exec():
+            self.refresh()
+
+    def issue_document(self, doc_type):
+        order_id = self._selected_order_id()
+        if order_id is None:
+            return
+        from app.ui.invoice_dialog import InvoiceDialog
+        if InvoiceDialog(self, doc_type=doc_type, order_id=order_id).exec():
             self.refresh()
 
     def delete_selected(self):
