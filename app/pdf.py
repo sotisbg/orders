@@ -10,7 +10,7 @@ from html import escape
 from PySide6.QtCore import QMarginsF, QSizeF, QUrl
 from PySide6.QtGui import (
     QColor, QFont, QGuiApplication, QImage, QImageReader, QPageLayout, QPageSize,
-    QPainter, QTextDocument,
+    QFontMetricsF, QPainter, QTextDocument,
 )
 from PySide6.QtPrintSupport import QPrinter
 
@@ -21,6 +21,8 @@ from app.company import (
 from app.statuses import STATUS_LABELS
 
 BORDER = "#9e9e9e"
+PDF_FONT = "Arial"
+PDF_FONT_SIZE = 9
 SHADE = "#eef2f6"
 
 
@@ -77,7 +79,7 @@ def render_pdf(html: str, path: str, landscape: bool = False) -> str:
         QMarginsF(12, 10, 12, 10), QPageLayout.Millimeter,
     ))
     doc = QTextDocument()
-    doc.setDefaultFont(QFont("Arial", 9))
+    doc.setDefaultFont(QFont(PDF_FONT, PDF_FONT_SIZE))
     doc.setDocumentMargin(0)
     for name, image in _IMAGES.items():
         doc.addResource(QTextDocument.ImageResource, QUrl(name), image)
@@ -207,6 +209,18 @@ def _to_eur(amount: float, inv) -> float:
 
 # ---------- фактура / проформа / известие ----------
 
+def _fit_width(headers, values) -> int:
+    """Ширина на колона (в пиксели на документа), в която най-дългият
+    заглавен ред (удебелен) и най-дългата стойност се побират без пренасяне."""
+    font = QFont(PDF_FONT, PDF_FONT_SIZE)
+    bold = QFont(font)
+    bold.setBold(True)
+    parts = [p for v in values for p in str(v or "").split(" / ")]
+    widest = max([QFontMetricsF(bold).horizontalAdvance(h) for h in headers]
+                 + [QFontMetricsF(font).horizontalAdvance(p) for p in parts] + [0])
+    return int(widest) + 12  # cellpadding 3 от двете страни + рамка + резерв
+
+
 def contact_html(text) -> str:
     """Телефон, имейл и т.н. - всеки на отделен ред, за да не се пренасят
     по средата (в базата са записани като "имейл / телефон")."""
@@ -326,25 +340,44 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
     # редове
     th = f'bgcolor="{SHADE}" style="border:1px solid {BORDER};"'
     td = f'style="border:1px solid {BORDER};"'
+    # описанието взима цялото свободно място (за да е на един ред), а
+    # останалите колони са точно колкото най-дългата им стойност - Qt не
+    # спазва nowrap, затова ширината се смята по шрифта
+    columns = [
+        (("№",), [str(i) for i in range(1, len(lines) + 1)]),
+        ((L.lang != "en" and "Мярка", L.lang != "bg" and "Unit"),
+         [unit_text(l["unit"], L.lang) for l in lines]),
+        ((L.lang != "en" and "К-во", L.lang != "bg" and "Qty"),
+         [fmt_qty(l["qty"]) for l in lines]),
+        ((L.lang != "en" and "Ед. цена", L.lang != "bg" and "Unit price"),
+         [fmt_money(l["unit_price"]) for l in lines]),
+        ((L.lang != "en" and "Стойност", L.lang != "bg" and "Amount"),
+         [fmt_money((l["qty"] or 0) * (l["unit_price"] or 0)) for l in lines]),
+    ]
+    widths = [_fit_width([h for h in heads if h], values) for heads, values in columns]
+    head = lambda heads: "<br>".join(
+        f"<i>{h}</i>" if k == 1 and L.lang == "bgen" else h for k, h in enumerate(heads) if h)
+    num = f'{td} align="right"'
     rows_html = (
-        f'<tr><th {th} width="4%">№</th>'
-        f'<th {th} align="left">{L("Описание на стоката / услугата", "Description")}</th>'
-        f'<th {th} width="7%">{L("Мярка", "Unit")}</th>'
-        f'<th {th} width="7%">{L("К-во", "Qty")}</th>'
-        f'<th {th} width="13%">{L("Ед. цена", "Unit price")}</th>'
-        f'<th {th} width="14%">{L("Стойност", "Amount")}</th></tr>'
+        f'<tr><th {th} width="{widths[0]}">№</th>'
+        f'<th {th} align="left">{L.pick("Описание на стоката / услугата", "Description")}</th>'
+        + "".join(f'<th {th} width="{w}">{head(heads)}</th>'
+                  for w, (heads, _v) in zip(widths[1:], columns[1:]))
+        + "</tr>"
     )
     for i, line in enumerate(lines, start=1):
         amount = (line["qty"] or 0) * (line["unit_price"] or 0)
         desc = L.pick(_e(line["description"]), _e(line["description_en"]))
+        unit = _e(unit_text(line["unit"], L.lang)).replace(" / ", "<br>")
         rows_html += (
-            f'<tr><td {td} align="center">{i}</td><td {td}>{desc}</td>'
-            f'<td {td} align="center">{_e(unit_text(line["unit"], L.lang))}</td>'
-            f'<td {td} align="right">{fmt_qty(line["qty"])}</td>'
-            f'<td {td} align="right">{fmt_money(line["unit_price"])}</td>'
-            f'<td {td} align="right">{fmt_money(amount)}</td></tr>'
+            f'<tr><td {td} align="center">{i}</td>'
+            f'<td style="border:1px solid {BORDER}; font-size:8pt;">{desc}</td>'
+            f'<td {td} align="center">{unit}</td>'
+            f'<td {num}>{fmt_qty(line["qty"])}</td>'
+            f'<td {num}>{fmt_money(line["unit_price"])}</td>'
+            f'<td {num}>{fmt_money(amount)}</td></tr>'
         )
-    items = (f'<table width="100%" cellspacing="0" cellpadding="4" '
+    items = (f'<table width="100%" cellspacing="0" cellpadding="3" '
              f'style="border-collapse:collapse;">{rows_html}</table>')
 
     # суми
@@ -454,6 +487,7 @@ def commercial_html(inv, lines, cfg: dict) -> str:
             cfg["country_en"] or "Bulgaria") if x))),
         ("VAT No", _e(cfg["vat_number"])),
         ("EORI No", _e(cfg["eori"])),
+        ("Contact person", _e(cfg["mol_en"] or cfg["mol"])),
         ("Phone / e-mail", contact_html(" / ".join(x for x in (cfg["phone"], cfg["email"]) if x))),
     ])
     consignee_addr = inv["ship_to"] or buyer_address_text(inv)
@@ -461,6 +495,7 @@ def commercial_html(inv, lines, cfg: dict) -> str:
         ("Name", _e(inv["buyer_name"])),
         ("Address", _e(consignee_addr)),
         ("VAT / Tax ID", _e(inv["buyer_vat"] or inv["buyer_eik"])),
+        ("Contact person", _e(inv["buyer_mol"])),
         ("Contact", contact_html(inv["buyer_contact"])),
     ])
     if inv["ship_to"]:
