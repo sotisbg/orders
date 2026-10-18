@@ -8,7 +8,10 @@ from datetime import date
 from html import escape
 
 from PySide6.QtCore import QMarginsF, QSizeF, QUrl
-from PySide6.QtGui import QFont, QGuiApplication, QPageLayout, QPageSize, QTextDocument
+from PySide6.QtGui import (
+    QColor, QFont, QGuiApplication, QImage, QImageReader, QPageLayout, QPageSize,
+    QPainter, QTextDocument,
+)
 from PySide6.QtPrintSupport import QPrinter
 
 from app import models, settings
@@ -23,6 +26,47 @@ SHADE = "#eef2f6"
 
 # ---------- общи помощни ----------
 
+def load_image(path: str) -> QImage:
+    """Картинка от файл; форматът се познава по съдържанието, не само по
+    разширението (напр. PNG, записан като .jpg). Празна QImage при грешка."""
+    if not path or not os.path.isfile(path):
+        return QImage()
+    reader = QImageReader(path)
+    reader.setDecideFormatFromContent(True)
+    reader.setAutoTransform(True)
+    image = reader.read()
+    if image.isNull():
+        # резервно: през байтове (пътища с особени символи, неразпознато разширение)
+        try:
+            with open(path, "rb") as f:
+                image = QImage.fromData(f.read())
+        except OSError:
+            image = QImage()
+    return image
+
+
+# Картинките (лого, подпис) се вграждат като ресурси в документа, а не като
+# file:/// връзки - така не зависят от пътя и от разширението на файла.
+_IMAGES: dict = {}
+
+
+def _image_tag(path: str, name: str, height: int) -> str:
+    image = load_image(path)
+    if image.isNull():
+        return ""
+    if image.hasAlphaChannel():
+        # прозрачният фон става бял (иначе в някои PDF четци излиза черен)
+        flat = QImage(image.size(), QImage.Format_RGB32)
+        flat.fill(QColor("white"))
+        painter = QPainter(flat)
+        painter.drawImage(0, 0, image)
+        painter.end()
+        image = flat
+    _IMAGES[name] = image
+    width = round(image.width() * height / image.height()) if image.height() else height
+    return f'<img src="{name}" width="{width}" height="{height}">'
+
+
 def render_pdf(html: str, path: str, landscape: bool = False) -> str:
     printer = QPrinter(QPrinter.HighResolution)
     printer.setOutputFormat(QPrinter.PdfFormat)
@@ -35,6 +79,8 @@ def render_pdf(html: str, path: str, landscape: bool = False) -> str:
     doc = QTextDocument()
     doc.setDefaultFont(QFont("Arial", 9))
     doc.setDocumentMargin(0)
+    for name, image in _IMAGES.items():
+        doc.addResource(QTextDocument.ImageResource, QUrl(name), image)
     doc.setHtml(html)
     # QTextDocument реди в екранни пиксели (шрифтът в pt се смята по
     # екранния DPI), затова ширината на листа също трябва да е в екранни
@@ -136,17 +182,13 @@ def _page_break(html_parts):
 
 def _signature(cfg, enabled: bool = True) -> str:
     """Подпис-картинка от Настройки (или празно, ако няма/не е включен)."""
-    path = cfg.get("signature_path") or ""
-    if enabled and path and os.path.isfile(path):
-        return f'<img src="{QUrl.fromLocalFile(path).toString()}" height="38">'
-    return ""
+    if not enabled:
+        return ""
+    return _image_tag(cfg.get("signature_path") or "", "res-signature", 38)
 
 
 def _logo(cfg) -> str:
-    path = cfg.get("logo_path") or ""
-    if path and os.path.isfile(path):
-        return f'<img src="{QUrl.fromLocalFile(path).toString()}" height="55">'
-    return ""
+    return _image_tag(cfg.get("logo_path") or "", "res-logo", 55)
 
 
 def buyer_address_text(inv) -> str:
@@ -173,6 +215,35 @@ def _party_block(title: str, rows) -> str:
     return (f'<table width="100%" cellspacing="0" cellpadding="3" '
             f'style="border:1px solid {BORDER};">'
             f'<tr><td colspan="2" bgcolor="{SHADE}"><b>{title}</b></td></tr>{body}</table>')
+
+
+def advance_percent(inv) -> float:
+    """Процент авансово плащане - само при проформа."""
+    if inv["doc_type"] != "proforma" or "advance_percent" not in inv.keys():
+        return 0
+    return inv["advance_percent"] or 0
+
+
+def advance_terms(inv, total: float, currency: str, L: Lang) -> str:
+    """Текст за авансово плащане по проформа (празно, ако няма аванс)."""
+    percent = advance_percent(inv)
+    if not percent:
+        return ""
+    advance = round(total * percent / 100, 2)
+    rest = round(total - advance, 2)
+    p = fmt_qty(percent)
+    if percent >= 100:
+        return L.pick(f"<b>За потвърждаване на поръчката е необходимо да заплатите цялата сума "
+                      f"от {fmt_money(total)} {currency} авансово.</b>",
+                      f"<b>To confirm the order, please pay the full amount of "
+                      f"{fmt_money(total)} {currency} in advance.</b>")
+    return L.pick(
+        f"<b>За потвърждаване на поръчката е необходимо авансово плащане в размер на {p}% "
+        f"от стойността – {fmt_money(advance)} {currency}.</b> Остатъкът от "
+        f"{fmt_money(rest)} {currency} се заплаща непосредствено преди изпращането.",
+        f"<b>To confirm the order, an advance payment of {p}% of the total amount – "
+        f"{fmt_money(advance)} {currency} – is required.</b> The remaining balance of "
+        f"{fmt_money(rest)} {currency} is payable immediately before shipment.")
 
 
 def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
@@ -276,6 +347,10 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
             (L("Данъчна основа в EUR", "Tax base in EUR"), fmt_money(_to_eur(totals["base"], inv))),
             (L("ДДС в EUR", "VAT in EUR"), fmt_money(_to_eur(totals["vat"], inv))),
         ]
+    percent = advance_percent(inv)
+    if percent and percent < 100:
+        sums.append((L(f"Авансово плащане {fmt_qty(percent)}%", f"Advance payment {fmt_qty(percent)}%"),
+                     f'<b>{fmt_money(round(totals["total"] * percent / 100, 2))} {currency}</b>'))
     sums_html = ('<table cellspacing="0" cellpadding="3" align="right">' + "".join(
         f'<tr><td align="right">{k}:</td><td align="right" width="120">{v}</td></tr>'
         for k, v in sums) + "</table>")
@@ -299,8 +374,9 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
             info.append(("IBAN", f'<b>{_e(cfg["iban"])}</b>'
                          + (f' &nbsp; BIC: <b>{_e(cfg["bic"])}</b>' if cfg["bic"] else "")
                          + (f" &nbsp; {bank}" if bank else "")))
-            info.append((L("Основание за плащане", "Payment reference"),
-                         f'{L(title_bg, title_en)} {_e(inv["number"])}'))
+    advance = advance_terms(inv, totals["total"], currency, L)
+    if advance:
+        info.append((L("Условия на плащане", "Payment terms"), advance))
     if inv["notes"]:
         info.append((L("Забележка", "Notes"), _e(inv["notes"])))
     info_html = '<table cellspacing="0" cellpadding="2" width="100%">' + "".join(

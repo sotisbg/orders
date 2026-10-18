@@ -448,7 +448,7 @@ INVOICE_FIELDS = (
     "buyer_eik", "buyer_mol", "buyer_contact", "ship_to",
     "incoterms", "incoterms_place", "transport", "tracking", "packages",
     "gross_kg", "net_kg", "dimensions", "export_reason", "origin_declaration",
-    "notes", "status",
+    "notes", "status", "advance_percent",
 )
 LINE_FIELDS = ("description", "description_en", "hs_code", "origin", "qty",
                "unit", "unit_price", "mirror_id")
@@ -637,6 +637,32 @@ def add_payment(invoice_id: int, pay_date: str, amount: float, method: str,
             (invoice_id, pay_date, amount, method, notes),
         )
         conn.commit()
+    finally:
+        conn.close()
+
+
+def move_payments(from_invoice_id: int, to_invoice_id: int) -> None:
+    """Прехвърля плащанията (напр. от проформа към издадената по нея фактура)."""
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE payments SET invoice_id=? WHERE invoice_id=?",
+                     (to_invoice_id, from_invoice_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def invoiced_proformas() -> dict:
+    """{id на проформа: № на фактурата, издадена по нея} (без анулираните)."""
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            """SELECT i.related_id, i.number FROM invoices i
+               JOIN invoices p ON p.id = i.related_id
+               WHERE i.doc_type='invoice' AND p.doc_type='proforma'
+                 AND i.status != 'cancelled'"""
+        ).fetchall()
+        return {r["related_id"]: r["number"] for r in rows}
     finally:
         conn.close()
 

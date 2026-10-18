@@ -1,3 +1,5 @@
+import re
+
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
@@ -21,6 +23,7 @@ LINE_COLS = ["Описание (BG)", "Description (EN)", "Мярка", "К-во
 COL_DESC, COL_DESC_EN, COL_UNIT, COL_QTY, COL_PRICE, COL_AMOUNT, COL_HS, COL_ORIGIN = range(8)
 
 TAX_DOC_TYPES = ("invoice", "credit_note", "debit_note")
+VARIANTS_ROLE = Qt.UserRole + 1
 
 
 def _to_float(text) -> float:
@@ -38,11 +41,26 @@ def _qdate(iso: str) -> QDate:
     return QDate.fromString((iso or "")[:10], "yyyy-MM-dd")
 
 
-def mirror_line(mirror, cfg) -> dict:
+CUSTOMS_REGIMES = ("export",)
+
+# митническата част от описанието (материал + "оптически обработено,
+# немонтирано") - нужна е само при износ, в останалите документи се изпуска
+CUSTOMS_PART_RE = re.compile(
+    r", [^,]*(?:стъкло|glass)[^,]*, (?:оптически обработено, немонтирано|optically worked, unmounted)")
+
+
+def strip_customs_part(text: str) -> str:
+    return CUSTOMS_PART_RE.sub("", text or "", count=1)
+
+
+def mirror_line(mirror, cfg, customs: bool = True) -> dict:
     """Ред за фактура от огледало в поръчката (цената се попълва ръчно).
     Описанието е на оптичен елемент от HS 9001.90 (немонтирано огледало) -
     по Забележка 2(а) към гл. 90 той има предимство пред "части за телескоп"
-    (9005.90), затова в описанието не трябва да пише "част за телескоп"."""
+    (9005.90), затова в описанието не трябва да пише "част за телескоп".
+    customs=False (не е износ) - без материала и "оптически обработено,
+    немонтирано"; двата варианта се пазят в реда, за да се сменят при смяна
+    на ДДС режима."""
     d = mirror["diameter_mm"]
     t = mirror["thickness_mm"]
     size_bg = f" Ø{d:g} мм" if d else ""
@@ -66,15 +84,18 @@ def mirror_line(mirror, cfg) -> dict:
     if mirror["coating_type"]:
         bg.append(f"покритие {mirror['coating_type']}")
         en.append(f"{mirror['coating_type']} coating")
+    full = (", ".join(bg), ", ".join(en))
+    short = (strip_customs_part(full[0]), strip_customs_part(full[1]))
+    desc = full if customs else short
     return {
-        "description": ", ".join(bg), "description_en": ", ".join(en),
+        "description": desc[0], "description_en": desc[1],
         "unit": "бр.", "qty": 1, "unit_price": 0,
         "hs_code": cfg.get("hs_code", ""), "origin": cfg.get("origin", "BG"),
-        "mirror_id": mirror["id"],
+        "mirror_id": mirror["id"], "variants": {"full": full, "short": short},
     }
 
 
-def mirror_lines(mirrors, cfg) -> list:
+def mirror_lines(mirrors, cfg, customs: bool = True) -> list:
     """Редове за фактура от огледалата в поръчката: еднаквите огледала
     (същото описание) се събират в един ред с бройка; отказаните се пропускат."""
     lines = []
@@ -82,13 +103,14 @@ def mirror_lines(mirrors, cfg) -> list:
     for m in mirrors:
         if m["status"] == "cancelled":
             continue
-        line = mirror_line(m, cfg)
-        same = by_desc.get(line["description"])
+        line = mirror_line(m, cfg, customs)
+        key = line["variants"]["full"][0]
+        same = by_desc.get(key)
         if same is not None:
             same["qty"] += 1
             same["mirror_id"] = None
         else:
-            by_desc[line["description"]] = line
+            by_desc[key] = line
             lines.append(line)
     return lines
 
@@ -120,14 +142,14 @@ class InvoiceDialog(QDialog):
         layout.addLayout(self._build_header())
         layout.addWidget(self._build_buyer_and_vat())
 
-        tabs = QTabWidget()
-        tabs.addTab(self._build_lines_tab(), "Редове")
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self._build_lines_tab(), "Редове")
         export_scroll = QScrollArea()
         export_scroll.setWidgetResizable(True)
         export_scroll.setFrameShape(QScrollArea.NoFrame)
         export_scroll.setWidget(self._build_export_tab())
-        tabs.addTab(export_scroll, "Износ / Commercial Invoice")
-        layout.addWidget(tabs, 1)
+        self.export_tab_index = self.tabs.addTab(export_scroll, "Износ / Commercial Invoice")
+        layout.addWidget(self.tabs, 1)
 
         self.totals_label = QLabel()
         self.totals_label.setAlignment(Qt.AlignRight)
@@ -209,6 +231,25 @@ class InvoiceDialog(QDialog):
         for code, (bg, _en) in PAYMENT_METHODS.items():
             self.payment_combo.addItem(bg, code)
 
+        # авансово плащане - само при проформа
+        self.advance_check = QCheckBox("Авансово плащане")
+        self.advance_spin = QSpinBox()
+        self.advance_spin.setRange(1, 100)
+        self.advance_spin.setValue(50)
+        self.advance_spin.setSuffix(" %")
+        self.advance_spin.setEnabled(False)
+        self.advance_check.toggled.connect(self.advance_spin.setEnabled)
+        self.advance_check.toggled.connect(self.recalc)
+        self.advance_spin.valueChanged.connect(self.recalc)
+        self.advance_label = QLabel("Аванс:")
+        self.advance_box = QWidget()
+        advance_row = QHBoxLayout(self.advance_box)
+        advance_row.setContentsMargins(0, 0, 0, 0)
+        advance_row.addWidget(self.advance_check)
+        advance_row.addWidget(self.advance_spin)
+        advance_row.addWidget(QLabel("от стойността, остатъкът - преди изпращане"))
+        advance_row.addStretch()
+
         due_row = QHBoxLayout()
         due_row.addWidget(self.due_date)
         due_row.addWidget(self.due_none)
@@ -222,6 +263,7 @@ class InvoiceDialog(QDialog):
             ("Дата на издаване:", self.issue_date), ("Дата на дан. събитие:", self.tax_date),
             ("Срок за плащане:", due_row), ("Начин на плащане:", self.payment_combo),
             ("Поръчка №:", self.order_edit), (self.related_label, self.related_edit),
+            (self.advance_label, self.advance_box),
         ]
         for i, (label, widget) in enumerate(cells):
             row, col = divmod(i, 2)
@@ -415,7 +457,7 @@ class InvoiceDialog(QDialog):
         client = models.get_client(order["client_id"])
         self.client_combo.setCurrentText(client["name"])
         self._fill_buyer_from_client(client)
-        for line in mirror_lines(mirrors, self.cfg):
+        for line in mirror_lines(mirrors, self.cfg, self._customs()):
             self.add_line(line)
         self.payment_combo.setCurrentIndex(self.payment_combo.findData("bank"))
 
@@ -457,6 +499,9 @@ class InvoiceDialog(QDialog):
         self.net_spin.setValue(inv["net_kg"] or 0)
         self.dimensions_edit.setText(inv["dimensions"] or "")
         self.reason_combo.setCurrentText(inv["export_reason"] or EXPORT_REASONS[0])
+        if inv["doc_type"] == "proforma" and inv["advance_percent"]:
+            self.advance_check.setChecked(True)
+            self.advance_spin.setValue(int(inv["advance_percent"]))
         self.origin_edit.setPlainText(inv["origin_declaration"] or "")
         self.origin_check.setChecked(bool(inv["origin_declaration"]))
         for line in lines:
@@ -499,6 +544,7 @@ class InvoiceDialog(QDialog):
         if code != "other":
             self.vat_rate_spin.setValue(rate)
             self.vat_reason_edit.setText(reason)
+        self._apply_customs_descriptions()
         self.recalc()
 
     def _on_type_changed(self, *_):
@@ -506,9 +552,15 @@ class InvoiceDialog(QDialog):
         is_note = doc_type in ("credit_note", "debit_note")
         self.related_label.setVisible(is_note)
         self.related_edit.setVisible(is_note)
-        self.tax_date.setEnabled(doc_type != "proforma")
+        is_proforma = doc_type == "proforma"
+        self.tax_date.setEnabled(not is_proforma)
+        # проформата не върви с пратката - митническите данни са излишни там
+        self.tabs.setTabVisible(self.export_tab_index, not is_proforma)
+        self.advance_label.setVisible(is_proforma)
+        self.advance_box.setVisible(is_proforma)
         if self.type_combo.isEnabled() and not self._loading:
             self.number_edit.setText(models.next_invoice_number(doc_type))
+        self._apply_customs_descriptions()
         self._update_title()
 
     def _on_currency_changed(self, currency):
@@ -534,6 +586,35 @@ class InvoiceDialog(QDialog):
         bg, _en = DOC_TYPES[self.type_combo.currentData()]
         self.setWindowTitle(f"{bg} № {self.number_edit.text()}")
 
+    def _customs(self) -> bool:
+        """Документът е за износ/митница - описанието е пълно (с материала,
+        "оптически обработено, немонтирано"), нужно за HS кода."""
+        return (self.regime_combo.currentData() in CUSTOMS_REGIMES
+                or self.type_combo.currentData() == "commercial")
+
+    def _apply_customs_descriptions(self):
+        """При смяна на режима сменя описанията на огледалата между пълния
+        (износ) и краткия вариант. Ръчно редактирани описания не се пипат."""
+        if self._loading or not hasattr(self, "lines_table"):
+            return
+        target, other = ("full", "short") if self._customs() else ("short", "full")
+        t = self.lines_table
+        t.blockSignals(True)
+        for r in range(t.rowCount()):
+            desc, desc_en = t.item(r, COL_DESC), t.item(r, COL_DESC_EN)
+            if desc is None or desc_en is None:
+                continue
+            current = (desc.text(), desc_en.text())
+            variants = desc.data(VARIANTS_ROLE)
+            if variants:
+                if current == tuple(variants[other]):
+                    desc.setText(variants[target][0])
+                    desc_en.setText(variants[target][1])
+            elif target == "short":
+                desc.setText(strip_customs_part(current[0]))
+                desc_en.setText(strip_customs_part(current[1]))
+        t.blockSignals(False)
+
     # ---------- редове ----------
 
     def add_line(self, line=None):
@@ -556,6 +637,7 @@ class InvoiceDialog(QDialog):
                 item.setFlags(item.flags() & ~Qt.ItemIsEditable)
             if col == COL_DESC:
                 item.setData(Qt.UserRole, line.get("mirror_id"))
+                item.setData(VARIANTS_ROLE, line.get("variants"))
             self.lines_table.setItem(row, col, item)
         self.lines_table.blockSignals(False)
         self.recalc()
@@ -572,10 +654,17 @@ class InvoiceDialog(QDialog):
             QMessageBox.information(self, "Няма поръчка", "Въведете валиден № на поръчка.")
             return
         _order, mirrors = models.get_order(order_id)
-        for line in mirror_lines(mirrors, self.cfg):
+        for line in mirror_lines(mirrors, self.cfg, self._customs()):
             self.add_line(line)
 
-    def _on_line_changed(self, _item):
+    def _on_line_changed(self, item):
+        if item.column() == COL_PRICE and item.text().strip():
+            # цената винаги с две цифри след точката: 500 -> 500.00
+            text = f"{_to_float(item.text()):.2f}"
+            if text != item.text():
+                self.lines_table.blockSignals(True)
+                item.setText(text)
+                self.lines_table.blockSignals(False)
         self.recalc()
 
     def collect_lines(self):
@@ -624,10 +713,19 @@ class InvoiceDialog(QDialog):
         base = round(base, 2)
         vat = round(base * self.vat_rate_spin.value() / 100, 2)
         cur = self.currency_combo.currentText() or "EUR"
-        self.totals_label.setText(
-            f"Данъчна основа: <b>{pdf.fmt_money(base)}</b> &nbsp; ДДС: <b>{pdf.fmt_money(vat)}</b>"
-            f" &nbsp; Общо: <b>{pdf.fmt_money(base + vat)} {cur}</b>")
+        text = (f"Данъчна основа: <b>{pdf.fmt_money(base)}</b> &nbsp; ДДС: <b>{pdf.fmt_money(vat)}</b>"
+                f" &nbsp; Общо: <b>{pdf.fmt_money(base + vat)} {cur}</b>")
+        percent = self._advance_percent()
+        if percent:
+            text += (f" &nbsp; | &nbsp; Аванс {percent}%: "
+                     f"<b>{pdf.fmt_money(round((base + vat) * percent / 100, 2))} {cur}</b>")
+        self.totals_label.setText(text)
         return base + vat
+
+    def _advance_percent(self) -> int:
+        if self.type_combo.currentData() != "proforma" or not self.advance_check.isChecked():
+            return 0
+        return self.advance_spin.value()
 
     # ---------- запис ----------
 
@@ -720,6 +818,7 @@ class InvoiceDialog(QDialog):
             "export_reason": self.reason_combo.currentText().strip(),
             "origin_declaration": self.origin_edit.toPlainText().strip() if self.origin_check.isChecked() else "",
             "notes": self.notes_edit.toPlainText().strip(),
+            "advance_percent": self._advance_percent() or None,
         }
         self.invoice_id = models.save_invoice(self.invoice_id, fields, lines)
         self._sync_order(doc_type, order_id, number)

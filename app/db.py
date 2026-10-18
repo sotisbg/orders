@@ -180,6 +180,10 @@ def _migrate(conn) -> None:
             if col not in cols:
                 conn.execute(f"ALTER TABLE clients ADD COLUMN {col} TEXT")
 
+    if "invoices" in tables and "advance_percent" not in _column_names(conn, "invoices"):
+        # процент авансово плащане по проформа (0/NULL = без аванс)
+        conn.execute("ALTER TABLE invoices ADD COLUMN advance_percent REAL")
+
     if "orders" in tables and "order_number" not in _column_names(conn, "orders"):
         conn.execute("ALTER TABLE orders ADD COLUMN order_number TEXT")
         conn.execute("UPDATE orders SET order_number = CAST(id AS TEXT) WHERE order_number IS NULL")

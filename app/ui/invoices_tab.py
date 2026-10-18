@@ -129,6 +129,11 @@ class InvoicesTab(QWidget):
         pdf_btn.clicked.connect(lambda: self.make_pdf("invoice"))
         ci_btn = QPushButton("Commercial Invoice PDF")
         ci_btn.clicked.connect(lambda: self.make_pdf("commercial"))
+        self.from_proforma_btn = QPushButton("→ Фактура от проформата")
+        self.from_proforma_btn.setToolTip(
+            "Издава фактура с данните, редовете и цените от избраната проформа")
+        self.from_proforma_btn.clicked.connect(self.invoice_from_proforma)
+        self.from_proforma_btn.setEnabled(False)
         pay_btn = QPushButton("Плащания…")
         pay_btn.clicked.connect(self.payments)
         more_btn = QPushButton("Още ▾")
@@ -141,7 +146,7 @@ class InvoicesTab(QWidget):
         more.addAction("Анулирай", self.cancel_selected)
         more.addAction("Изтрий", self.delete_selected)
         more_btn.setMenu(more)
-        for b in (new_btn, edit_btn, pdf_btn, ci_btn, pay_btn, more_btn):
+        for b in (new_btn, edit_btn, pdf_btn, ci_btn, self.from_proforma_btn, pay_btn, more_btn):
             toolbar.addWidget(b)
         toolbar.addStretch()
 
@@ -174,6 +179,7 @@ class InvoicesTab(QWidget):
         self.table.horizontalHeader().setMinimumHeight(42)
         self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
         self.table.doubleClicked.connect(self.edit_selected)
+        self.table.itemSelectionChanged.connect(self._on_selection_changed)
         layout.addWidget(self.table)
 
         self.summary = QLabel()
@@ -191,13 +197,16 @@ class InvoicesTab(QWidget):
         )
         query = self.search_edit.text().strip().lower()
         today = date.today().isoformat()
+        self.invoiced = models.invoiced_proformas()
         rows = []
         for e in entries:
             inv = e["invoice"]
             if query and query not in (inv["buyer_name"] or "").lower() and query not in inv["number"]:
                 continue
             remaining = round(e["total"] - e["paid"], 2)
-            payable = inv["doc_type"] in ("invoice", "proforma", "debit_note") and inv["status"] != "cancelled"
+            # проформа, по която вече има фактура, не се плаща отделно
+            payable = (inv["doc_type"] in ("invoice", "proforma", "debit_note")
+                       and inv["status"] != "cancelled" and inv["id"] not in self.invoiced)
             if self.unpaid_check.isChecked() and not (payable and remaining > 0.005):
                 continue
             rows.append((e, remaining, payable))
@@ -208,7 +217,8 @@ class InvoicesTab(QWidget):
             inv = e["invoice"]
             cancelled = inv["status"] == "cancelled"
             regime = VAT_REGIMES.get(inv["vat_regime"] or "", ("",))[0]
-            status = "Анулирана" if cancelled else (
+            invoiced = self.invoiced.get(inv["id"])
+            status = "Анулирана" if cancelled else f"Фактурирана ({invoiced.lstrip('0')})" if invoiced else (
                 "Платена" if payable and remaining <= 0.005 else
                 ("Частично" if payable and e["paid"] > 0 else ("Неплатена" if payable else "")))
             values = [DOC_TYPES[inv["doc_type"]][0], inv["number"], pdf.fmt_date(inv["issue_date"]),
@@ -220,7 +230,7 @@ class InvoicesTab(QWidget):
             color = None
             if cancelled:
                 color = CANCELLED_COLOR
-            elif payable and remaining <= 0.005:
+            elif invoiced or (payable and remaining <= 0.005):
                 color = PAID_COLOR
             elif payable and inv["due_date"] and inv["due_date"] < today:
                 color = OVERDUE_COLOR
@@ -242,9 +252,16 @@ class InvoicesTab(QWidget):
                     t[1] += remaining
         set_cell_tooltips(self.table)
         self.table.resizeColumnsToContents()
+        self._on_selection_changed()
         self.summary.setText("Фактурирано в периода: " + (" &nbsp; ".join(
             f"<b>{pdf.fmt_money(v[0])} {cur}</b> (неплатено {pdf.fmt_money(v[1])})"
             for cur, v in totals.items()) or "—"))
+
+    def _on_selection_changed(self):
+        row = self.table.currentRow()
+        item = self.table.item(row, 0) if row >= 0 and self.table.selectedItems() else None
+        is_proforma = item is not None and item.text() == DOC_TYPES["proforma"][0]
+        self.from_proforma_btn.setEnabled(is_proforma)
 
     def _selected_id(self):
         row = self.table.currentRow()
@@ -321,7 +338,24 @@ class InvoicesTab(QWidget):
         if inv["doc_type"] != "proforma":
             QMessageBox.information(self, "Не е проформа", "Изберете проформа фактура.")
             return
-        if InvoiceDialog(self, doc_type="invoice", source_id=invoice_id).exec():
+        if invoice_id in self.invoiced:
+            if QMessageBox.question(
+                self, "Вече има фактура",
+                f"По тази проформа вече е издадена фактура № {self.invoiced[invoice_id]}.\n"
+                "Да издам ли още една?",
+            ) != QMessageBox.Yes:
+                return
+        dlg = InvoiceDialog(self, doc_type="invoice", source_id=invoice_id)
+        if dlg.exec():
+            payments = models.list_payments(invoice_id)
+            if payments:
+                paid = sum(p["amount"] or 0 for p in payments)
+                if QMessageBox.question(
+                    self, "Плащания",
+                    f"По проформата има плащания за {pdf.fmt_money(paid)} {inv['currency'] or 'EUR'}.\n"
+                    "Да ги прехвърля ли към новата фактура?",
+                ) == QMessageBox.Yes:
+                    models.move_payments(invoice_id, dlg.invoice_id)
             self.refresh()
 
     def note_for(self, doc_type):

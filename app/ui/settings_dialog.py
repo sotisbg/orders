@@ -6,8 +6,28 @@ from PySide6.QtWidgets import (
     QPushButton, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from app import db, models, settings
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QPixmap
+
+from app import db, models, pdf, settings
 from app.company import CURRENCIES, INCOTERMS, INCOTERMS_BG
+
+IMAGE_FILTER = ("Изображения (*.png *.PNG *.jpg *.JPG *.jpeg *.JPEG *.bmp *.gif *.webp *.tif *.tiff)"
+                ";;Всички файлове (*)")
+
+
+def _show_preview(label: QLabel, path: str) -> None:
+    """Малък преглед на картинката до полето, за да се види, че е прочетена."""
+    path = path.strip()
+    if not path:
+        label.clear()
+        return
+    image = pdf.load_image(path)
+    if image.isNull():
+        label.setPixmap(QPixmap())
+        label.setText('<span style="color:#c62828;">Файлът липсва или не е картинка</span>')
+        return
+    label.setPixmap(QPixmap.fromImage(image).scaledToHeight(55, Qt.SmoothTransformation))
 
 
 def _path_row(edit: QLineEdit, on_browse) -> QHBoxLayout:
@@ -208,6 +228,11 @@ class SettingsDialog(QDialog):
         logo = self._edit("logo_path")
         logo.setPlaceholderText("печата се горе вляво на фактурите и Commercial Invoice")
         form.addRow("Лого (PNG/JPG):", _path_row(logo, self._pick_logo))
+        self.logo_preview = QLabel()
+        self.logo_preview.setMinimumHeight(60)
+        logo.textChanged.connect(lambda p: _show_preview(self.logo_preview, p))
+        _show_preview(self.logo_preview, logo.text())
+        form.addRow("", self.logo_preview)
         return w
 
     # ---------- фактури ----------
@@ -237,6 +262,10 @@ class SettingsDialog(QDialog):
         signature = self._edit("signature_path")
         signature.setPlaceholderText("снимка на подписа върху бял фон, изрязана")
         form.addRow("Подпис (PNG/JPG):", _path_row(signature, self._pick_signature))
+        self.signature_preview = QLabel()
+        signature.textChanged.connect(lambda p: _show_preview(self.signature_preview, p))
+        _show_preview(self.signature_preview, signature.text())
+        form.addRow("", self.signature_preview)
         self.signature_invoices_check = QCheckBox(
             "Подписът да се печата и на фактурите/проформите (на Commercial Invoice - винаги)")
         self.signature_invoices_check.setChecked(self.cfg.get("signature_on_invoices") == "1")
@@ -246,15 +275,24 @@ class SettingsDialog(QDialog):
         form.addRow("Текст в долния край:", self.footer_edit)
         return w
 
+    def _pick_image(self, key, title):
+        current = self.edits[key].text()
+        path, _ = QFileDialog.getOpenFileName(
+            self, title, os.path.dirname(current) if current else "", IMAGE_FILTER)
+        if not path:
+            return
+        path = os.path.normpath(path)
+        if pdf.load_image(path).isNull():
+            QMessageBox.warning(self, "Неразпозната картинка",
+                                f"Файлът не може да се прочете като картинка:\n{path}")
+            return
+        self.edits[key].setText(path)
+
     def _pick_signature(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Подпис", "", "Изображения (*.png *.jpg *.jpeg)")
-        if path:
-            self.edits["signature_path"].setText(os.path.normpath(path))
+        self._pick_image("signature_path", "Подпис")
 
     def _pick_logo(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Лого", "", "Изображения (*.png *.jpg *.jpeg)")
-        if path:
-            self.edits["logo_path"].setText(os.path.normpath(path))
+        self._pick_image("logo_path", "Лого")
 
     # ---------- митници ----------
 

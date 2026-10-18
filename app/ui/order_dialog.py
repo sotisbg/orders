@@ -1,3 +1,5 @@
+import re
+
 from PySide6.QtCore import Qt, QDate
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDoubleSpinBox,
@@ -14,6 +16,16 @@ from app.statuses import COATING_TYPES, MATERIALS, PAYMENT_STATUSES, STATUS_LABE
 MIRROR_COLS = ["Диаметър\n(мм)", "Дебелина\n(мм)", "Спецификация",
                "Заготовка №", "Покритие", "Материал", "Статус", "Бележки"]
 
+
+
+def money_text(text: str) -> str:
+    """Сума с две цифри след точката: "500" -> "500.00", "500 EUR" -> "500.00 EUR".
+    Друг свободен текст (напр. "50% аванс") остава както е."""
+    text = (text or "").strip()
+    m = re.fullmatch(r"(\d+(?:[.,]\d+)?)(\s*[A-Za-zА-Яа-я€$£]*)", text)
+    if not m:
+        return text
+    return f"{float(m.group(1).replace(',', '.')):.2f}{m.group(2)}"
 
 class OrderDialog(QDialog):
     def __init__(self, parent=None, order_id: int | None = None):
@@ -133,7 +145,7 @@ class OrderDialog(QDialog):
         else:
             self.deadline_none.setChecked(True)
         self.invoice_number_edit.setText(order["invoice_number"] or "")
-        self.invoice_amount_edit.setText(order["invoice_amount"] or "")
+        self.invoice_amount_edit.setText(money_text(order["invoice_amount"]))
         payment_status = order["payment_status"] or ""
         if payment_status and self.payment_combo.findText(payment_status) < 0:
             self.payment_combo.addItem(payment_status)
@@ -237,7 +249,7 @@ class OrderDialog(QDialog):
         order_date = "" if self.order_date_none.isChecked() else self.order_date_edit.date().toString("yyyy-MM-dd")
         deadline_date = "" if self.deadline_none.isChecked() else self.deadline_edit.date().toString("yyyy-MM-dd")
         invoice_number = self.invoice_number_edit.text().strip()
-        invoice_amount = self.invoice_amount_edit.text().strip()
+        invoice_amount = money_text(self.invoice_amount_edit.text())
         payment_status = self.payment_combo.currentText().strip()
         notes = self.notes_edit.toPlainText().strip()
 
