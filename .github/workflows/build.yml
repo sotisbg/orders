@@ -50,6 +50,8 @@ jobs:
 
       - name: Upload installer artifact
         uses: actions/upload-artifact@v4
+        # Пълна квота за artifacts не бива да спира издаването на Release.
+        continue-on-error: true
         with:
           name: AstroReflectOrders-Setup-${{ steps.version.outputs.version }}
           path: dist_installer\*.exe
