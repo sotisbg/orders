@@ -404,7 +404,8 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
     signatures = (
         '<table width="100%" cellspacing="0" cellpadding="2"><tr>'
         f'<td width="50%" valign="bottom">{L("Получател", "Received by")}: '
-        '...............................</td>'
+        + (f'<b>{_e(inv["buyer_mol"])}</b> ' if inv["buyer_mol"] else "")
+        + '...............................</td>'
         f'<td width="50%" align="right" valign="bottom">{L("Съставил", "Issued by")}: '
         f'<b>{issued_by}</b> {signature or "..............................."}</td></tr></table>'
     )
@@ -530,12 +531,14 @@ def commercial_html(inv, lines, cfg: dict) -> str:
 
     signer = cfg["issued_by_en"] or cfg["issued_by"]
     declaration = (
-        "<p>I hereby certify that the information on this invoice is true and correct and "
-        "that the contents of this shipment are as stated above.</p>"
+        # плътно след данните отгоре, а под текста - място за подпис и печат
+        '<p style="margin-top:4px;">I hereby certify that the information '
+        "on this invoice is true and correct and that the contents of this shipment are as "
+        "stated above.<br><br><br></p>"
         '<table width="100%" cellspacing="0" cellpadding="3"><tr>'
-        f'<td>Name: <b>{_e(signer)}</b></td>'
-        f'<td>Place / date: <b>{_e(", ".join(x for x in (cfg["place_of_issue_en"] or cfg["city_en"] or cfg["city"], fmt_date(inv["issue_date"])) if x))}</b></td>'
-        f'<td align="right">Signature / stamp: {_signature(cfg) or "..............................."}</td>'
+        f'<td valign="bottom">Name: <b>{_e(signer)}</b></td>'
+        f'<td valign="bottom">Place / date: <b>{_e(", ".join(x for x in (cfg["place_of_issue_en"] or cfg["city_en"] or cfg["city"], fmt_date(inv["issue_date"])) if x))}</b></td>'
+        f'<td align="right" valign="bottom">Signature / stamp: {_signature(cfg) or "..............................."}</td>'
         "</tr></table>"
     )
     head = (
@@ -548,7 +551,7 @@ def commercial_html(inv, lines, cfg: dict) -> str:
     parties = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
                f'<td width="49%" valign="top">{exporter}</td><td width="2%"></td>'
                f'<td width="49%" valign="top">{consignee}</td></tr></table>')
-    return f"{head}<br>{parties}<br>{det_html}<br>{items}{extra}<br>{declaration}"
+    return f"{head}<br>{parties}<br>{det_html}<br>{items}{extra}{declaration}"
 
 
 # ---------- запис на документ ----------
