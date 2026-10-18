@@ -5,8 +5,9 @@ from PySide6.QtWidgets import (
 )
 
 from app import models
+from app.ui import hints
 from app.statuses import (
-    COATING_TYPES, STATUS_COLORS, STATUS_LABELS, STATUS_LABELS_LONG,
+    COATING_TYPES, MATERIALS, STATUS_COLORS, STATUS_LABELS, STATUS_LABELS_LONG,
     STATUS_ORDER, next_status, prev_status,
 )
 
@@ -57,6 +58,8 @@ class MirrorCard(QFrame):
 
         if mirror["coating_type"]:
             layout.addWidget(QLabel(f"Покритие: {mirror['coating_type']}"))
+        if mirror["material"]:
+            layout.addWidget(QLabel(f"Материал: {mirror['material']}"))
 
         btn_row = QHBoxLayout()
         prev_btn = QPushButton("←")
@@ -127,7 +130,11 @@ class NewStockMirrorDialog(QDialog):
         self.blank_number.setPlaceholderText("(без №)")
         self.coating = QComboBox()
         self.coating.addItems(COATING_TYPES)
-        for field in (self.diam, self.thickness, self.spec, self.blank_number, self.coating):
+        self.material = QComboBox()
+        self.material.setEditable(True)
+        self.material.addItems(MATERIALS)
+        for field in (self.diam, self.thickness, self.spec, self.blank_number, self.coating,
+                      self.material):
             field.setMinimumWidth(260)
 
         layout.addRow("Диаметър:", self.diam)
@@ -135,6 +142,8 @@ class NewStockMirrorDialog(QDialog):
         layout.addRow("Спецификация:", self.spec)
         layout.addRow("Заготовка №:", self.blank_number)
         layout.addRow("Покритие:", self.coating)
+        layout.addRow("Материал:", self.material)
+        hints.apply(self, hints.KANBAN_NEW_MIRROR)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
@@ -146,6 +155,7 @@ class NewStockMirrorDialog(QDialog):
             None, self.blank_number.text().strip() or None, self.diam.value(),
             self.spec.text().strip(), self.coating.currentText(),
             thickness_mm=self.thickness.value() or None,
+            material=self.material.currentText().strip(),
         )
 
 

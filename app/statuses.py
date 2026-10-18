@@ -50,6 +50,9 @@ STATUS_COLORS = {
 
 COATING_TYPES = ["", "SAP", "SAP-EH"]
 
+# Материал на заготовката; полето е редактируемо, списъкът е само за избор.
+MATERIALS = ["", "Supremax", "Borofloat 33", "Fused Silica"]
+
 PAYMENT_STATUSES = [
     "Неплатено",
     "Платено 50%",

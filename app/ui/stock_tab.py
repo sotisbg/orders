@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import models
+from app.ui.widgets import set_cell_tooltips
 
 COLS = ["Диаметър\n(мм)", "Дебелина\n(мм)", "Резервни\nна склад",
         "Поръчани от\nдоставчик", "Доставчик", "Бележки",
@@ -135,6 +136,7 @@ class StockTab(QWidget):
                 if c == 7 and suggestion:
                     item.setBackground(NEED_COLOR)
                 self.table.setItem(r, c, item)
+        set_cell_tooltips(self.table)
         self.table.resizeColumnsToContents()
 
     def _selected_stock(self):

@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import models
+from app.ui.widgets import set_cell_tooltips
 
 COLS = ["Доставчик", "Контакт", "Бележки"]
 
@@ -85,6 +86,7 @@ class SuppliersTab(QWidget):
                 item = QTableWidgetItem(val)
                 item.setData(Qt.UserRole, s["id"])
                 self.table.setItem(r, col, item)
+        set_cell_tooltips(self.table)
         self.table.resizeColumnsToContents()
 
     def edit_selected(self):

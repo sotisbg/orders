@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import db, models, settings
-from app.company import CURRENCIES, INCOTERMS
+from app.company import CURRENCIES, INCOTERMS, INCOTERMS_BG
 
 
 def _path_row(edit: QLineEdit, on_browse) -> QHBoxLayout:
@@ -205,6 +205,9 @@ class SettingsDialog(QDialog):
         form.addRow("Банка:", self._pair("bank"))
         form.addRow("IBAN:", self._edit("iban"))
         form.addRow("BIC:", self._edit("bic"))
+        logo = self._edit("logo_path")
+        logo.setPlaceholderText("печата се горе вляво на фактурите и Commercial Invoice")
+        form.addRow("Лого (PNG/JPG):", _path_row(logo, self._pick_logo))
         return w
 
     # ---------- фактури ----------
@@ -231,8 +234,6 @@ class SettingsDialog(QDialog):
         form.addRow("Екземпляри в PDF (оригинал + копия):", self.copies_spin)
         form.addRow("Съставил:", self._pair("issued_by"))
         form.addRow("Място на издаване:", self._pair("place_of_issue"))
-        logo = self._edit("logo_path")
-        form.addRow("Лого (PNG/JPG):", _path_row(logo, self._pick_logo))
         signature = self._edit("signature_path")
         signature.setPlaceholderText("снимка на подписа върху бял фон, изрязана")
         form.addRow("Подпис (PNG/JPG):", _path_row(signature, self._pick_signature))
@@ -265,16 +266,33 @@ class SettingsDialog(QDialog):
             "и се вижда в митническа декларация (напр. BGC123456789ZZZZ1)."))
         form.addRow("EORI №:", self._edit("eori"))
         form.addRow("HS код по подразбиране:", self._edit("hs_code"))
-        form.addRow(QLabel("9001.90.00 - огледала, оптически обработени, немонтирани\n"
-                           "                (Забележка 2(а) към гл. 90; в САЩ 9001.90.60 - без мито)\n"
-                           "9002.90.00 - същите, но монтирани (в клетка/рамка)\n"
-                           "9005.90.00 - части за телескоп (DHL го ползваха през 09.2026)\n"
-                           "Кажете на куриера кода, за да съвпада с декларацията за износ."))
+        hs_hint = QLabel(
+            "<b>9001.90.00</b> - огледала, оптически обработени, немонтирани. "
+            "<b>Това е кодът за огледалата.</b><br>"
+            "<b>9002.90.00</b> - същите огледала, но монтирани (в клетка или рамка).<br>"
+            "<b>9005.90.00</b> - части и принадлежности за телескопи. "
+            "<b>Не се ползва за огледала:</b> по Забележка 2(а) към глава 90 части, които "
+            "сами са стоки от позиция на глава 90 (каквото е немонтираното огледало - "
+            "позиция 9001), се класират в собствената си позиция, а не като „части“.<br>"
+            "Съобщете кода на куриера, за да съвпада с декларацията за износ.")
+        hs_hint.setWordWrap(True)
+        form.addRow("", hs_hint)
         form.addRow("Произход по подразбиране:", self._edit("origin"))
         self.incoterms_combo = QComboBox()
         self.incoterms_combo.addItems(INCOTERMS)
         self.incoterms_combo.setCurrentText(self.cfg.get("default_incoterms") or "DAP")
-        form.addRow("Incoterms по подразбиране:", self.incoterms_combo)
+        form.addRow("Условия на доставка\n(Incoterms) по подразбиране:", self.incoterms_combo)
+        incoterms_hint = QLabel()
+        incoterms_hint.setWordWrap(True)
+        incoterms_hint.setStyleSheet("color: #555;")
+        self.incoterms_combo.currentTextChanged.connect(
+            lambda code: incoterms_hint.setText(INCOTERMS_BG.get(code, "")))
+        incoterms_hint.setText(INCOTERMS_BG.get(self.incoterms_combo.currentText(), ""))
+        form.addRow("", incoterms_hint)
+        form.addRow("", QLabel(
+            "Incoterms са международните условия на доставка: определят кой плаща "
+            "транспорта, застраховката и митото.\nПри пратка с DHL до клиент обикновено "
+            "е DAP - вие плащате доставката, клиентът плаща митото при получаване."))
         return w
 
     # ---------- запис ----------

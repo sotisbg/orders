@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (
 from app import models, pdf, settings
 from app.company import DOC_TYPES, PAYMENT_METHODS, VAT_REGIMES
 from app.ui.invoice_dialog import InvoiceDialog
+from app.ui.widgets import set_cell_tooltips
 
 COLS = ["Вид", "Номер", "Дата", "Клиент", "Държава", "Поръчка", "ДДС режим",
         "Сума", "Валута", "Платено", "Остава", "Падеж", "Статус"]
@@ -239,6 +240,7 @@ class InvoicesTab(QWidget):
                 t[0] += sign * e["total"]
                 if payable:
                     t[1] += remaining
+        set_cell_tooltips(self.table)
         self.table.resizeColumnsToContents()
         self.summary.setText("Фактурирано в периода: " + (" &nbsp; ".join(
             f"<b>{pdf.fmt_money(v[0])} {cur}</b> (неплатено {pdf.fmt_money(v[1])})"

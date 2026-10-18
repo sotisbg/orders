@@ -50,7 +50,8 @@ CREATE TABLE IF NOT EXISTS mirrors (
     coating_type TEXT,
     status TEXT NOT NULL DEFAULT 'no_blank',
     status_changed_at TEXT,
-    notes TEXT
+    notes TEXT,
+    material TEXT
 );
 
 CREATE TABLE IF NOT EXISTS stock (
@@ -187,6 +188,8 @@ def _migrate(conn) -> None:
         cols = _column_names(conn, "mirrors")
         if "thickness_mm" not in cols:
             conn.execute("ALTER TABLE mirrors ADD COLUMN thickness_mm REAL")
+        if "material" not in cols:
+            conn.execute("ALTER TABLE mirrors ADD COLUMN material TEXT")
 
         order_id_notnull = any(
             row["name"] == "order_id" and row["notnull"]

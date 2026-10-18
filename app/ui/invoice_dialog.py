@@ -8,9 +8,10 @@ from PySide6.QtWidgets import (
 )
 
 from app import models, pdf, settings
+from app.ui import hints
 from app.ui.widgets import TwoLineEdit
 from app.company import (
-    CURRENCIES, DOC_TYPES, EXPORT_REASONS, INCOTERMS, LANGUAGES,
+    CURRENCIES, DOC_TYPES, EXPORT_REASONS, INCOTERMS, INCOTERMS_BG, LANGUAGES,
     ORIGIN_DECLARATION_TEMPLATE, PAYMENT_METHODS, VAT_REGIMES, suggest_language,
     suggest_vat_regime,
 )
@@ -46,8 +47,15 @@ def mirror_line(mirror, cfg) -> dict:
     t = mirror["thickness_mm"]
     size_bg = f" Ø{d:g} мм" if d else ""
     size_en = f" Ø{d:g} mm" if d else ""
-    bg = [f"Параболично огледало за телескоп{size_bg}, оптически обработено, немонтирано"]
-    en = [f"Parabolic telescope mirror{size_en}, optically worked, unmounted"]
+    material = (mirror["material"] or "").strip()
+    if material.lower() == "fused silica":
+        mat_bg, mat_en = "кварцово стъкло (Fused Silica)", "fused silica glass"
+    elif material:
+        mat_bg, mat_en = f"стъкло {material}", f"{material} glass"
+    else:
+        mat_bg, mat_en = "стъкло", "glass"
+    bg = [f"Параболично огледало за телескоп{size_bg}, {mat_bg}, оптически обработено, немонтирано"]
+    en = [f"Parabolic telescope mirror{size_en}, {mat_en}, optically worked, unmounted"]
     if t:
         bg.append(f"дебелина {t:g} мм")
         en.append(f"thickness {t:g} mm")
@@ -132,6 +140,10 @@ class InvoiceDialog(QDialog):
         self.save_pdf_btn.clicked.connect(lambda: self.save(make_pdf=True))
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+        hints.apply(self, hints.INVOICE_FIELDS)
+        hints.apply_to(self.buyer, hints.INVOICE_BUYER)
+        hints.apply_header(self.lines_table, hints.INVOICE_LINE_COLUMNS)
 
         if invoice_id is not None:
             inv, lines = models.get_invoice(invoice_id)
@@ -327,7 +339,13 @@ class InvoiceDialog(QDialog):
         self.incoterms_place.setPlaceholderText("място, напр. град на получателя")
         inc_row.addWidget(self.incoterms_combo)
         inc_row.addWidget(self.incoterms_place)
-        form.addRow("Incoterms 2020:", inc_row)
+        form.addRow("Условия на доставка\n(Incoterms 2020):", inc_row)
+        incoterms_hint = QLabel()
+        incoterms_hint.setWordWrap(True)
+        incoterms_hint.setStyleSheet("color: #555;")
+        self.incoterms_combo.currentTextChanged.connect(
+            lambda code: incoterms_hint.setText(INCOTERMS_BG.get(code, "")))
+        form.addRow("", incoterms_hint)
         self.transport_edit = QLineEdit()
         self.transport_edit.setPlaceholderText("напр. DHL Express, FedEx, Български пощи")
         form.addRow("Превозвач:", self.transport_edit)
@@ -576,6 +594,20 @@ class InvoiceDialog(QDialog):
             })
         return lines
 
+    def _set_row_tooltip(self, r, qty, price, amount):
+        t = self.lines_table
+        text = lambda c: t.item(r, c).text().strip() if t.item(r, c) else ""
+        parts = [p for p in (text(COL_DESC), text(COL_DESC_EN)) if p]
+        parts.append(f"{pdf.fmt_qty(qty)} {text(COL_UNIT)} × {pdf.fmt_money(price)} = {pdf.fmt_money(amount)}")
+        extra = ", ".join(p for p in (f"HS {text(COL_HS)}" if text(COL_HS) else "",
+                                      f"произход {text(COL_ORIGIN)}" if text(COL_ORIGIN) else "") if p)
+        if extra:
+            parts.append(extra)
+        tip = "\n".join(parts)
+        for c in range(t.columnCount()):
+            if t.item(r, c):
+                t.item(r, c).setToolTip(tip)
+
     def recalc(self, *_):
         t = self.lines_table
         t.blockSignals(True)
@@ -587,6 +619,7 @@ class InvoiceDialog(QDialog):
             base += amount
             if t.item(r, COL_AMOUNT):
                 t.item(r, COL_AMOUNT).setText(pdf.fmt_money(amount))
+            self._set_row_tooltip(r, qty, price, amount)
         t.blockSignals(False)
         base = round(base, 2)
         vat = round(base * self.vat_rate_spin.value() / 100, 2)

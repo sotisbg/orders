@@ -6,7 +6,8 @@ from PySide6.QtWidgets import (
 )
 
 from app import models
-from app.ui.widgets import TwoLineEdit
+from app.ui import hints
+from app.ui.widgets import TwoLineEdit, set_cell_tooltips
 
 COLS = ["Клиент", "Държава", "Контакт", "Брой\nпоръчки", "ДДС №", "Адрес", "E-mail"]
 
@@ -45,6 +46,7 @@ class EditClientDialog(QDialog):
             layout.addRow(label, edit)
         self.edits["vat_number"].setPlaceholderText("напр. DE123456789 - за фирми в ЕС")
         self.edits["country"].setPlaceholderText("напр. Germany / България")
+        hints.apply_to(self.edits, hints.CLIENT_FIELDS)
         self.edits["address"].setPlaceholderText("ред 1: улица и номер\nред 2: сграда, етаж, офис (по избор)")
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -107,6 +109,7 @@ class ClientsTab(QWidget):
                 item = QTableWidgetItem(val)
                 item.setData(Qt.UserRole, c["id"])
                 self.table.setItem(r, col, item)
+        set_cell_tooltips(self.table)
         self.table.resizeColumnsToContents()
 
     def edit_selected(self):

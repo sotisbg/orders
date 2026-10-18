@@ -17,3 +17,13 @@ class TwoLineEdit(QPlainTextEdit):
 
     def setText(self, text: str) -> None:
         self.setPlainText(text or "")
+
+
+def set_cell_tooltips(table) -> None:
+    """Подсказка с пълния текст при посочване с мишката - за клетки, в
+    които текстът може да е отрязан. Не пипа вече зададени подсказки."""
+    for r in range(table.rowCount()):
+        for c in range(table.columnCount()):
+            item = table.item(r, c)
+            if item is not None and item.text() and not item.toolTip():
+                item.setToolTip(item.text())

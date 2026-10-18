@@ -7,11 +7,12 @@ from PySide6.QtWidgets import (
 )
 
 from app import models
-from app.statuses import COATING_TYPES, PAYMENT_STATUSES, STATUS_LABELS, STATUS_ORDER
+from app.ui import hints
+from app.statuses import COATING_TYPES, MATERIALS, PAYMENT_STATUSES, STATUS_LABELS, STATUS_ORDER
 
 
 MIRROR_COLS = ["Диаметър\n(мм)", "Дебелина\n(мм)", "Спецификация",
-               "Заготовка №", "Покритие", "Статус", "Бележки"]
+               "Заготовка №", "Покритие", "Материал", "Статус", "Бележки"]
 
 
 class OrderDialog(QDialog):
@@ -86,6 +87,9 @@ class OrderDialog(QDialog):
         mirror_btns.addStretch()
         layout.addLayout(mirror_btns)
 
+        hints.apply(self, hints.ORDER_FIELDS)
+        hints.apply_header(self.mirror_table, hints.MIRROR_COLUMNS)
+
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.save)
         buttons.rejected.connect(self.reject)
@@ -155,6 +159,9 @@ class OrderDialog(QDialog):
         blank.setPlaceholderText("(без №)")
         coating = QComboBox()
         coating.addItems(COATING_TYPES)
+        material = QComboBox()
+        material.setEditable(True)
+        material.addItems(MATERIALS)
         status = QComboBox()
         for s in STATUS_ORDER:
             status.addItem(STATUS_LABELS[s], s)
@@ -166,6 +173,7 @@ class OrderDialog(QDialog):
             spec.setText(mirror["spec_text"] or "")
             blank.setText(mirror["blank_number"] or "")
             coating.setCurrentText(mirror["coating_type"] or "")
+            material.setCurrentText(mirror["material"] or "")
             idx = status.findData(mirror["status"])
             status.setCurrentIndex(max(idx, 0))
             notes.setText(mirror["notes"] or "")
@@ -179,13 +187,19 @@ class OrderDialog(QDialog):
                 blank.setText(str(self._next_suggested_blank))
                 self._next_suggested_blank += 1
 
+        # празно поле -> подсказка какво се пише; попълнено -> пълният текст
+        for edit, hint in ((spec, hints.MIRROR_COLUMNS[2]), (notes, hints.MIRROR_COLUMNS[7])):
+            edit.setToolTip(edit.text() or hint)
+            edit.textChanged.connect(lambda text, e=edit, h=hint: e.setToolTip(text or h))
+        spec.setPlaceholderText("f/4.5, FL=920mm")
         self.mirror_table.setCellWidget(row, 0, diam)
         self.mirror_table.setCellWidget(row, 1, thickness)
         self.mirror_table.setCellWidget(row, 2, spec)
         self.mirror_table.setCellWidget(row, 3, blank)
         self.mirror_table.setCellWidget(row, 4, coating)
-        self.mirror_table.setCellWidget(row, 5, status)
-        self.mirror_table.setCellWidget(row, 6, notes)
+        self.mirror_table.setCellWidget(row, 5, material)
+        self.mirror_table.setCellWidget(row, 6, status)
+        self.mirror_table.setCellWidget(row, 7, notes)
         item = QTableWidgetItem()
         item.setData(Qt.UserRole, row_id)
         self.mirror_table.setVerticalHeaderItem(row, item)
@@ -247,18 +261,20 @@ class OrderDialog(QDialog):
             spec = self.mirror_table.cellWidget(row, 2).text().strip()
             blank_number = self.mirror_table.cellWidget(row, 3).text().strip() or None
             coating = self.mirror_table.cellWidget(row, 4).currentText()
-            status_combo: QComboBox = self.mirror_table.cellWidget(row, 5)
+            material = self.mirror_table.cellWidget(row, 5).currentText().strip()
+            status_combo: QComboBox = self.mirror_table.cellWidget(row, 6)
             status = status_combo.currentData()
-            row_notes = self.mirror_table.cellWidget(row, 6).text().strip()
+            row_notes = self.mirror_table.cellWidget(row, 7).text().strip()
             header_item = self.mirror_table.verticalHeaderItem(row)
             row_id = header_item.data(Qt.UserRole) if header_item else None
 
             if row_id:
-                models.update_mirror(row_id, blank_number, diam, spec, coating, row_notes, thickness)
+                models.update_mirror(row_id, blank_number, diam, spec, coating, row_notes, thickness,
+                                     material=material)
                 models.set_mirror_status(row_id, status)
             else:
                 models.add_mirror(self.order_id, blank_number, diam, spec, coating, status,
-                                   row_notes, thickness)
+                                   row_notes, thickness, material=material)
 
         self.accept()
 

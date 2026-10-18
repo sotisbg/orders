@@ -256,16 +256,17 @@ def next_blank_number() -> str:
 
 def add_mirror(order_id: Optional[int], blank_number: Optional[str], diameter_mm: float,
                 spec_text: str, coating_type: str, status: str = "no_blank",
-                notes: str = "", thickness_mm: Optional[float] = None) -> int:
+                notes: str = "", thickness_mm: Optional[float] = None,
+                material: str = "") -> int:
     conn = db.connect()
     try:
         cur = conn.execute(
             """INSERT INTO mirrors
                (order_id, blank_number, diameter_mm, thickness_mm, spec_text,
-                coating_type, status, status_changed_at, notes)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                coating_type, status, status_changed_at, notes, material)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (order_id, blank_number, diameter_mm, thickness_mm, spec_text,
-             coating_type, status, datetime.now().isoformat(), notes),
+             coating_type, status, datetime.now().isoformat(), notes, material),
         )
         conn.commit()
         return cur.lastrowid
@@ -275,14 +276,14 @@ def add_mirror(order_id: Optional[int], blank_number: Optional[str], diameter_mm
 
 def update_mirror(mirror_id: int, blank_number: Optional[str], diameter_mm: float,
                    spec_text: str, coating_type: str, notes: str,
-                   thickness_mm: Optional[float] = None) -> None:
+                   thickness_mm: Optional[float] = None, material: str = "") -> None:
     conn = db.connect()
     try:
         conn.execute(
             """UPDATE mirrors SET blank_number=?, diameter_mm=?, thickness_mm=?,
-               spec_text=?, coating_type=?, notes=? WHERE id=?""",
+               spec_text=?, coating_type=?, notes=?, material=? WHERE id=?""",
             (blank_number, diameter_mm, thickness_mm, spec_text, coating_type,
-             notes, mirror_id),
+             notes, material, mirror_id),
         )
         conn.commit()
     finally:

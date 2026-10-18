@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import models
+from app.ui.widgets import set_cell_tooltips
 from app.statuses import STATUS_COLORS, STATUS_LABELS, STATUS_ORDER
 from app.ui.order_dialog import OrderDialog
 
@@ -306,6 +307,7 @@ class OrdersTab(QWidget):
                         self.table.item(r, c).setBackground(row_color)
             chip_bg = None if row_color is DONE_COLOR else row_color
             self.table.setCellWidget(r, 4, _status_chips_widget(mirrors, chip_bg))
+        set_cell_tooltips(self.table)
         self.table.resizeColumnsToContents()
 
     def _selected_order_id(self):
