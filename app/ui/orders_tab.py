@@ -16,7 +16,37 @@ from app.statuses import STATUS_COLORS, STATUS_LABELS, STATUS_ORDER
 from app.ui.order_dialog import OrderDialog
 
 COLS = ["№", "Клиент", "Държава", "Диаметри", "Статуси на огледалата",
-        "Дата на\nзаявка", "Краен\nсрок", "Плащане", "Бележки"]
+        "Дата на\nзаявка", "Краен\nсрок", "Плащане", "Бележки", "Състояние"]
+STATE_COL = 9
+
+# Състояние на цялата поръчка според огледалата в нея (отказаните не се броят).
+READY_STATUSES = {"ready_waiting_ship", "shipped_done"}
+STATE_HINTS = {
+    "Изпълнена": "Всички огледала са изпратени до клиента.",
+    "Готова за изпращане": "Всички огледала са алуминизирани и чакат изпращане "
+                           "(или част от тях вече са изпратени).",
+    "В процес": "Поне едно огледало е в изработка.",
+    "Чака заготовка": "Нито едно огледало не е започнато - няма налична заготовка.",
+    "Отказана": "Всички огледала в поръчката са отказани.",
+    "Без огледала": "В поръчката няма въведени огледала.",
+    "Просрочена": "Крайният срок е минал, а поръчката не е изпълнена.",
+    "Наближава срок": "До крайния срок остават 14 дни или по-малко.",
+}
+
+
+def _order_state(mirrors):
+    active = [m["status"] for m in mirrors if m["status"] != "cancelled"]
+    if not mirrors:
+        return "Без огледала"
+    if not active:
+        return "Отказана"
+    if all(s == "shipped_done" for s in active):
+        return "Изпълнена"
+    if all(s in READY_STATUSES for s in active):
+        return "Готова за изпращане"
+    if all(s == "no_blank" for s in active):
+        return "Чака заготовка"
+    return "В процес"
 
 
 MAIN_STATUSES = [s for s in STATUS_ORDER if s != "cancelled"]
@@ -68,10 +98,19 @@ def _order_number_key(order_number: str):
     return (0, 0, order_number)
 
 
-OVERDUE_COLOR = QColor("#ffcdd2")
-DUE_SOON_COLOR = QColor("#fff3cd")
-UNPAID_COLOR = QColor("#ffe0b2")
-DONE_COLOR = QColor("#c8e6c9")
+OVERDUE_COLOR = QColor("#ffe1e4")
+DUE_SOON_COLOR = QColor("#fff8e1")
+DONE_COLOR = QColor("#def0df")
+
+STATE_COLORS = {
+    "Изпълнена": DONE_COLOR,
+    "Готова за изпращане": QColor(STATUS_COLORS["ready_waiting_ship"]),
+    "В процес": QColor(STATUS_COLORS["ground"]),
+    "Чака заготовка": QColor(STATUS_COLORS["no_blank"]),
+    "Отказана": QColor(STATUS_COLORS["cancelled"]),
+    "Просрочена": OVERDUE_COLOR,
+    "Наближава срок": DUE_SOON_COLOR,
+}
 
 
 class OrdersTab(QWidget):
@@ -140,32 +179,29 @@ class OrdersTab(QWidget):
             active = len(mirrors) - cancelled
             completed = active > 0 and done == active
 
-            row_color = None
-            deadline_text = "Изпълнено" if completed else (od["deadline_date"] or "")
+            # Крайният срок е само дата; просрочието се показва в "Състояние",
+            # което е и единствената оцветена клетка в реда.
+            deadline_text = od["deadline_date"] or ""
+            state = _order_state(mirrors)
             deadline = od["deadline_date"]
-            if not completed and deadline:
+            if not completed and deadline and state not in ("Отказана", "Без огледала"):
                 try:
                     y, m_, d_ = (int(p) for p in deadline.split("-"))
                     dl = date(y, m_, d_)
                     if dl < today:
-                        row_color = OVERDUE_COLOR
-                        deadline_text = f"⚠ {deadline_text} (просрочено)"
+                        state = "Просрочена"
                     elif (dl - today).days <= 14:
-                        row_color = DUE_SOON_COLOR
-                        deadline_text = f"{deadline_text} (наближава)"
+                        state = "Наближава срок"
                 except ValueError:
                     pass
             payment_text = od["payment_status"] or ""
-            if row_color is None and "неплатено" in payment_text.lower():
-                row_color = UNPAID_COLOR
+            if "неплатено" in payment_text.lower():
                 payment_text = f"⚠ {payment_text}"
-            if row_color is None and completed:
-                row_color = DONE_COLOR
 
             rows.append({
                 "order": od, "mirrors": mirrors, "diameters": diameters,
                 "deadline_text": deadline_text, "payment_text": payment_text,
-                "row_color": row_color,
+                "state": state,
             })
         rows.sort(key=lambda r: _order_number_key(r["order"]["order_number"]), reverse=True)
         return rows
@@ -188,6 +224,8 @@ class OrdersTab(QWidget):
             return row["payment_text"]
         if col == 8:
             return (od["notes"] or "").replace("\n", " | ")
+        if col == STATE_COL:
+            return row["state"]
         return None
 
     def _passes_filters(self, row, except_col=None):
@@ -283,30 +321,31 @@ class OrdersTab(QWidget):
     def refresh(self):
         rows = [r for r in self._build_rows() if self._passes_filters(r)]
 
+        # setRowCount(0) изтрива и старите чипове (cell widgets) - иначе след
+        # филтриране остават "призрачни" чипове от предишните редове.
+        self.table.setRowCount(0)
         self.table.setRowCount(len(rows))
         for r, row in enumerate(rows):
             od = row["order"]
             mirrors = row["mirrors"]
-            row_color = row["row_color"]
 
             values = [
                 od["order_number"], od["client_name"], od["client_country"] or "",
                 row["diameters"], "", od["order_date"] or "", row["deadline_text"],
                 row["payment_text"], (od["notes"] or "").replace("\n", " | "),
+                row["state"],
             ]
             for c, val in enumerate(values):
                 item = QTableWidgetItem(val)
                 item.setData(Qt.UserRole, od["id"])
                 self.table.setItem(r, c, item)
 
-            if row_color is DONE_COLOR:
-                self.table.item(r, 6).setBackground(row_color)
-            elif row_color:
-                for c in range(len(COLS)):
-                    if c != 4:
-                        self.table.item(r, c).setBackground(row_color)
-            chip_bg = None if row_color is DONE_COLOR else row_color
-            self.table.setCellWidget(r, 4, _status_chips_widget(mirrors, chip_bg))
+            state_item = self.table.item(r, STATE_COL)
+            state_item.setTextAlignment(Qt.AlignCenter)
+            state_item.setToolTip(STATE_HINTS.get(row["state"], ""))
+            if row["state"] in STATE_COLORS:
+                state_item.setBackground(STATE_COLORS[row["state"]])
+            self.table.setCellWidget(r, 4, _status_chips_widget(mirrors))
         set_cell_tooltips(self.table)
         self.table.resizeColumnsToContents()
 

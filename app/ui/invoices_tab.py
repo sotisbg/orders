@@ -17,10 +17,10 @@ from app.ui.widgets import set_cell_tooltips
 COLS = ["Вид", "Номер", "Дата", "Клиент", "Държава", "Поръчка", "ДДС режим",
         "Сума", "Валута", "Платено", "Остава", "Падеж", "Статус"]
 
-CANCELLED_COLOR = QColor("#e0e0e0")
-OVERDUE_COLOR = QColor("#ffcdd2")
-PAID_COLOR = QColor("#c8e6c9")
-PARTIAL_COLOR = QColor("#fff3cd")
+CANCELLED_COLOR = QColor("#ececec")
+OVERDUE_COLOR = QColor("#ffe1e4")
+PAID_COLOR = QColor("#def0df")
+PARTIAL_COLOR = QColor("#fff8e1")
 
 
 class PaymentDialog(QDialog):

@@ -37,15 +37,15 @@ STATUS_LABELS_LONG = {
 }
 
 STATUS_COLORS = {
-    "no_blank": "#e0e0e0",
-    "blank_ordered": "#fff2b2",
-    "hollowed": "#ffd8a8",
-    "ground": "#b3e5fc",
-    "figured_waiting_send": "#c5cae9",
-    "figured_sent": "#b2dfdb",
-    "ready_waiting_ship": "#dcedc8",
-    "shipped_done": "#a5d6a7",
-    "cancelled": "#ffcdd2",
+    "no_blank": "#ececec",
+    "blank_ordered": "#fff7d1",
+    "hollowed": "#ffe8cb",
+    "ground": "#d1effd",
+    "figured_waiting_send": "#dcdff2",
+    "figured_sent": "#d1ece9",
+    "ready_waiting_ship": "#eaf4de",
+    "shipped_done": "#c9e6ca",
+    "cancelled": "#ffe1e4",
 }
 
 COATING_TYPES = ["", "SAP", "SAP-EH"]
