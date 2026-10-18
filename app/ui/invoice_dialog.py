@@ -1,5 +1,3 @@
-import re
-
 from PySide6.QtCore import QDate, Qt
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
@@ -10,6 +8,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import models, pdf, settings
+from app.invoice_lines import mirror_lines, strip_customs_part
 from app.ui import hints
 from app.ui.widgets import TwoLineEdit
 from app.company import (
@@ -43,77 +42,6 @@ def _qdate(iso: str) -> QDate:
 
 
 CUSTOMS_REGIMES = ("export",)
-
-# митническата част от описанието (материал + "оптически обработено,
-# немонтирано") - нужна е само при износ, в останалите документи се изпуска
-CUSTOMS_PART_RE = re.compile(
-    r", [^,]*(?:стъкло|glass)[^,]*, (?:оптически обработено, немонтирано|optically worked, unmounted)")
-
-
-def strip_customs_part(text: str) -> str:
-    return CUSTOMS_PART_RE.sub("", text or "", count=1)
-
-
-def mirror_line(mirror, cfg, customs: bool = True) -> dict:
-    """Ред за фактура от огледало в поръчката (цената се попълва ръчно).
-    Описанието е на оптичен елемент от HS 9001.90 (немонтирано огледало) -
-    по Забележка 2(а) към гл. 90 той има предимство пред "части за телескоп"
-    (9005.90), затова в описанието не трябва да пише "част за телескоп".
-    customs=False (не е износ) - без материала и "оптически обработено,
-    немонтирано"; двата варианта се пазят в реда, за да се сменят при смяна
-    на ДДС режима."""
-    d = mirror["diameter_mm"]
-    t = mirror["thickness_mm"]
-    size_bg = f" Ø{d:g} мм" if d else ""
-    size_en = f" Ø{d:g} mm" if d else ""
-    material = (mirror["material"] or "").strip()
-    if material.lower() == "fused silica":
-        mat_bg, mat_en = "кварцово стъкло (Fused Silica)", "fused silica glass"
-    elif material:
-        mat_bg, mat_en = f"стъкло {material}", f"{material} glass"
-    else:
-        mat_bg, mat_en = "стъкло", "glass"
-    bg = [f"Параболично огледало за телескоп{size_bg}, {mat_bg}, оптически обработено, немонтирано"]
-    en = [f"Parabolic telescope mirror{size_en}, {mat_en}, optically worked, unmounted"]
-    if t:
-        bg.append(f"дебелина {t:g} мм")
-        en.append(f"thickness {t:g} mm")
-    spec = ", ".join(p.strip(" ,") for p in (mirror["spec_text"] or "").splitlines() if p.strip(" ,"))
-    if spec:
-        bg.append(spec)
-        en.append(spec)
-    if mirror["coating_type"]:
-        bg.append(f"покритие {mirror['coating_type']}")
-        en.append(f"{mirror['coating_type']} coating")
-    full = (", ".join(bg), ", ".join(en))
-    short = (strip_customs_part(full[0]), strip_customs_part(full[1]))
-    desc = full if customs else short
-    return {
-        "description": desc[0], "description_en": desc[1],
-        "unit": "бр.", "qty": 1, "unit_price": 0,
-        "hs_code": cfg.get("hs_code", ""), "origin": cfg.get("origin", "BG"),
-        "mirror_id": mirror["id"], "variants": {"full": full, "short": short},
-    }
-
-
-def mirror_lines(mirrors, cfg, customs: bool = True) -> list:
-    """Редове за фактура от огледалата в поръчката: еднаквите огледала
-    (същото описание) се събират в един ред с бройка; отказаните се пропускат."""
-    lines = []
-    by_desc = {}
-    for m in mirrors:
-        if m["status"] == "cancelled":
-            continue
-        line = mirror_line(m, cfg, customs)
-        key = line["variants"]["full"][0]
-        same = by_desc.get(key)
-        if same is not None:
-            same["qty"] += 1
-            same["mirror_id"] = None
-        else:
-            by_desc[key] = line
-            lines.append(line)
-    return lines
 
 
 class InvoiceDialog(QDialog):

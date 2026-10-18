@@ -15,6 +15,7 @@ from PySide6.QtGui import (
 from PySide6.QtPrintSupport import QPrinter
 
 from app import models, settings
+from app.invoice_lines import full_description
 from app.company import (
     DOC_TYPES, EXPORT_REASONS, PAYMENT_METHODS, VAT_REGIMES, amount_in_words,
 )
@@ -469,7 +470,7 @@ def invoice_copies_html(inv, lines, cfg) -> str:
 
 # ---------- Commercial Invoice ----------
 
-def commercial_html(inv, lines, cfg: dict) -> str:
+def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
     currency = inv["currency"] or "EUR"
     # приспаднатият аванс не намалява митническата стойност на стоката
     lines = [l for l in lines if (l["unit_price"] or 0) >= 0]
@@ -535,9 +536,11 @@ def commercial_html(inv, lines, cfg: dict) -> str:
     for i, line in enumerate(lines, start=1):
         amount = (line["qty"] or 0) * (line["unit_price"] or 0)
         total_qty += line["qty"] or 0
+        # пълното описание, както го изисква HS кодът (във фактурата може да е краткото)
+        desc_bg, desc_en = full_description(line, mirrors, cfg)
         rows_html += (
             f'<tr><td {td} align="center">{i}</td>'
-            f'<td {td}>{_e(line["description_en"] or line["description"])}</td>'
+            f'<td {td}>{_e(desc_en or desc_bg)}</td>'
             f'<td {td} align="center">{_e(line["hs_code"])}</td>'
             f'<td {td} align="center">{_e(line["origin"])}</td>'
             f'<td {td} align="right">{fmt_qty(line["qty"])}</td>'
@@ -597,7 +600,8 @@ def save_invoice_pdf(invoice_id: int, kind: str = "invoice", path: str = "") -> 
     inv, lines = models.get_invoice(invoice_id)
     cfg = models.get_settings()
     if kind == "commercial":
-        html = commercial_html(inv, lines, cfg)
+        mirrors = models.get_order(inv["order_id"])[1] if inv["order_id"] is not None else []
+        html = commercial_html(inv, lines, cfg, mirrors)
         prefix = "CommercialInvoice"
     else:
         html = invoice_copies_html(inv, lines, cfg)
