@@ -430,15 +430,11 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
         f'<tr><td valign="top" style="color:#555;" width="30%">{k}:</td><td>{v}</td></tr>'
         for k, v in info) + "</table>"
 
+    notice = ""
     if doc_type == "proforma":
         notice = L("Проформата не е данъчен документ. Фактура се издава след плащане.",
                    "This proforma invoice is not a tax document. "
                    "The invoice will be issued upon payment.")
-    else:
-        notice = L("Подписът и печатът не са задължителни реквизити на фактурата "
-                   "(чл. 114 от ЗДДС).",
-                   "Signature and stamp are not mandatory requisites of the invoice "
-                   "(Art. 114 Bulgarian VAT Act).")
     issued_by = L.pick(cfg["issued_by"], cfg["issued_by_en"])
     signature = _signature(cfg, cfg.get("signature_on_invoices") == "1")
     signatures = (
@@ -449,10 +445,9 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
         f'<td width="50%" align="right" valign="bottom">{L("Съставил", "Issued by")}: '
         f'<b>{issued_by}</b> {signature or "..............................."}</td></tr></table>'
     )
-    footer = f'<p style="font-size:7pt; color:#777;">{notice}'
-    if cfg.get("invoice_footer"):
-        footer += "<br>" + _e(cfg["invoice_footer"])
-    footer += "</p>"
+    footer_lines = [x for x in (notice, _e(cfg.get("invoice_footer") or "")) if x]
+    footer = (f'<p style="font-size:7pt; color:#777;">{"<br>".join(footer_lines)}</p>'
+              if footer_lines else "")
 
     return (f"{head}<br>{dates_html}<br>{parties}<br>{items}<br>{sums_html}"
             f'<br clear="all"><br>{info_html}<br><br>{signatures}{footer}')
