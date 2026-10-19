@@ -457,7 +457,9 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
     signatures = (
         '<table width="100%" cellspacing="0" cellpadding="2"><tr>'
         f'<td width="{left_w}%" valign="bottom">{L("Получател", "Received by")}: '
-        + (f'<b>{_e(inv["buyer_mol"])}</b> ' if inv["buyer_mol"] else "")
+        # човекът, който получава: МОЛ на фирмата, а при физическо лице - самият купувач
+        + (f'<b>{_e(inv["buyer_mol"] or inv["buyer_name"])}</b> '
+           if (inv["buyer_mol"] or inv["buyer_name"]) else "")
         + f'{dots}</td>'
         f'<td width="{100 - left_w}%" align="right" valign="bottom">{L("Съставил", "Issued by")}: '
         # двуезично с печат колоната е тясна - името е на отделен ред
@@ -580,19 +582,20 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
             f'<td {td} align="right">{fmt_money(line["unit_price"])}</td>'
             f'<td {td} align="right">{fmt_money(amount)}</td></tr>'
         )
+    # стойност -> ДДС -> общо, като последни редове на таблицата
     rows_html += (
-        f'<tr><td {td} colspan="4" align="right"><b>Total</b></td>'
-        f'<td {td} align="right"><b>{fmt_qty(total_qty)}</b></td><td {td}></td><td {td}></td>'
-        f'<td {td} align="right"><b>{fmt_money(totals["base"])} {currency}</b></td></tr>'
+        f'<tr><td {td} colspan="4" align="right">Total value</td>'
+        f'<td {td} align="right">{fmt_qty(total_qty)}</td><td {td}></td><td {td}></td>'
+        f'<td {td} align="right">{fmt_money(totals["base"])}</td></tr>'
+        f'<tr><td {td} colspan="7" align="right">VAT {fmt_qty(inv["vat_rate"] or 0)}%</td>'
+        f'<td {td} align="right">{fmt_money(totals["vat"])}</td></tr>'
+        f'<tr><td {td} colspan="7" align="right"><b>Total</b></td>'
+        f'<td {td} align="right"><b>{fmt_money(totals["total"])} {currency}</b></td></tr>'
     )
     items = (f'<table width="100%" cellspacing="0" cellpadding="4" '
              f'style="border-collapse:collapse;">{rows_html}</table>')
 
-    extra = ""
-    if totals["vat"]:
-        extra += (f'<p align="right">VAT {fmt_qty(inv["vat_rate"])}%: {fmt_money(totals["vat"])} '
-                  f'&nbsp; <b>Invoice total: {fmt_money(totals["total"])} {currency}</b></p>')
-    extra += (f'<p><b>Total value in words:</b> '
+    extra = (f'<p><b>Total value in words:</b> '
               f'{amount_in_words(totals["total"], currency, "en")}</p>')
     if inv["vat_reason"] and not totals["vat"]:
         extra += f'<p><b>VAT:</b> {vat_reason_text(inv, "en")}</p>'
