@@ -11,23 +11,37 @@ from PySide6.QtGui import QPixmap
 
 from app import db, models, pdf, settings
 from app.company import CURRENCIES, INCOTERMS, INCOTERMS_BG
+from app.ui.widgets import scrollable, size_to_screen
 
 IMAGE_FILTER = ("Изображения (*.png *.PNG *.jpg *.JPG *.jpeg *.JPEG *.bmp *.gif *.webp *.tif *.tiff)"
                 ";;Всички файлове (*)")
 
 
-def _show_preview(label: QLabel, path: str) -> None:
-    """Малък преглед на картинката до полето, за да се види, че е прочетена."""
+def _show_preview(label: QLabel, path: str, stored: str = "") -> None:
+    """Малък преглед на картинката до полето, за да се види, че е прочетена.
+    stored - копието в базата, ползва се, ако файлът не се чете на този компютър."""
     path = path.strip()
     if not path:
         label.clear()
         return
     image = pdf.load_image(path)
+    note = ""
+    if image.isNull() and stored:
+        image = pdf.settings_image({"x_data": stored}, "x")
+        note = "файлът не се чете на този компютър - ползва се копието, запазено в базата"
     if image.isNull():
         label.setPixmap(QPixmap())
         label.setText('<span style="color:#c62828;">Файлът липсва или не е картинка</span>')
         return
     label.setPixmap(QPixmap.fromImage(image).scaledToHeight(55, Qt.SmoothTransformation))
+    label.setToolTip(note)
+
+
+def _note(text: str) -> QLabel:
+    """Обяснителен текст, който се пренася на ред (не разширява прозореца)."""
+    label = QLabel(text)
+    label.setWordWrap(True)
+    return label
 
 
 def _path_row(edit: QLineEdit, on_browse) -> QHBoxLayout:
@@ -47,17 +61,17 @@ class SettingsDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle("Настройки")
-        self.resize(760, 640)
+        size_to_screen(self, 0.9, 0.9, 820, 680)
         self.db_changed = False
         self.cfg = models.get_settings()
         self.edits = {}
 
         layout = QVBoxLayout(self)
         tabs = QTabWidget()
-        tabs.addTab(self._general_tab(), "Общи")
-        tabs.addTab(self._company_tab(), "Фирма")
-        tabs.addTab(self._invoice_tab(), "Фактури")
-        tabs.addTab(self._customs_tab(), "Износ / митници")
+        tabs.addTab(scrollable(self._general_tab()), "Общи")
+        tabs.addTab(scrollable(self._company_tab()), "Фирма")
+        tabs.addTab(scrollable(self._invoice_tab()), "Фактури")
+        tabs.addTab(scrollable(self._customs_tab()), "Износ / митници")
         layout.addWidget(tabs)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -75,8 +89,23 @@ class SettingsDialog(QDialog):
         db_layout = QVBoxLayout(db_box)
         self.db_label = QLabel()
         self.db_label.setWordWrap(True)
-        self._update_db_label()
         db_layout.addWidget(self.db_label)
+        path_row = QHBoxLayout()
+        self.db_path_edit = QLineEdit()
+        self.db_path_edit.setToolTip(
+            "Пълен път до файла на базата (.db), с която програмата работи на този компютър.\n"
+            "Може да се напише/постави направо, напр. G:\\My Drive\\Astroreflect\\orders.db")
+        path_row.addWidget(self.db_path_edit)
+        browse_btn = QPushButton("…")
+        browse_btn.setFixedWidth(32)
+        browse_btn.setToolTip("Избери файл на база (.db)")
+        browse_btn.clicked.connect(self._browse_db_path)
+        path_row.addWidget(browse_btn)
+        apply_btn = QPushButton("Използвай този път")
+        apply_btn.clicked.connect(self.apply_db_path)
+        path_row.addWidget(apply_btn)
+        db_layout.addLayout(path_row)
+        self._update_db_label()
         db_btns = QHBoxLayout()
         move_btn = QPushButton("Премести базата в папка…")
         move_btn.setToolTip("Копира текущата база в избраната папка и започва да работи с нея.\n"
@@ -84,7 +113,8 @@ class SettingsDialog(QDialog):
         move_btn.clicked.connect(self.move_db)
         open_btn = QPushButton("Отвори друга съществуваща база…")
         open_btn.clicked.connect(self.open_other_db)
-        default_btn = QPushButton("По подразбиране")
+        default_btn = QPushButton("Стандартната папка (AppData)")
+        default_btn.setToolTip(db.default_db_path())
         default_btn.clicked.connect(self.reset_db)
         for b in (move_btn, open_btn, default_btn):
             db_btns.addWidget(b)
@@ -140,8 +170,57 @@ class SettingsDialog(QDialog):
         self.signature_invoices_check.setChecked(self.cfg.get("signature_on_invoices") == "1")
 
     def _update_db_label(self):
-        custom = " (по подразбиране)" if not settings.get("db_path") else ""
-        self.db_label.setText(f"Текуща база{custom}:\n<b>{db.db_path()}</b>".replace("\n", "<br>"))
+        custom = " (стандартната папка)" if not settings.get("db_path") else ""
+        self.db_label.setText(f"Базата, с която се работи на този компютър{custom}:")
+        self.db_path_edit.setText(db.db_path())
+
+    def _browse_db_path(self):
+        current = self.db_path_edit.text().strip()
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Избери база (.db)", os.path.dirname(current) if current else "",
+            "SQLite бази (*.db);;Всички файлове (*)")
+        if path:
+            self.db_path_edit.setText(os.path.normpath(path))
+
+    def apply_db_path(self):
+        """Програмата започва да работи с написания път - и при следващо стартиране."""
+        path = self.db_path_edit.text().strip().strip('"')
+        if not path:
+            return
+        path = os.path.normpath(path)
+        if os.path.isdir(path):
+            path = os.path.join(path, "orders.db")
+        if os.path.abspath(path) == os.path.abspath(db.db_path()):
+            self._update_db_label()
+            return
+        if os.path.isfile(path):
+            try:
+                db.use_existing_db(path)
+            except Exception as e:
+                QMessageBox.critical(self, "Грешка", f"Файлът не може да се отвори като база:\n{e}")
+                return
+        else:
+            folder = os.path.dirname(path)
+            if not os.path.isdir(folder):
+                QMessageBox.warning(self, "Няма такава папка",
+                                    f"Папката не съществува или не е достъпна:\n{folder}")
+                return
+            if os.path.basename(path).lower() != "orders.db":
+                QMessageBox.warning(self, "Няма такъв файл", f"Файлът не съществува:\n{path}")
+                return
+            if QMessageBox.question(
+                self, "Няма база там",
+                f"В тази папка няма база:\n{folder}\n\n"
+                "Да копирам ли текущата база там и да работя с нея?",
+            ) != QMessageBox.Yes:
+                return
+            try:
+                db.move_db_to(folder)
+            except OSError as e:
+                QMessageBox.critical(self, "Грешка", f"Неуспешно копиране:\n{e}")
+                return
+        self._reload_db_values()
+        QMessageBox.information(self, "Готово", f"Програмата вече работи с:\n{db.db_path()}")
 
     def _pick_dir(self, edit: QLineEdit):
         path = QFileDialog.getExistingDirectory(self, "Избери папка", edit.text() or os.path.expanduser("~"))
@@ -211,7 +290,7 @@ class SettingsDialog(QDialog):
     def _company_tab(self):
         w = QWidget()
         form = QFormLayout(w)
-        form.addRow(QLabel("Полетата вдясно се ползват в английските и двуезичните документи."))
+        form.addRow(_note("Полетата вдясно се ползват в английските и двуезичните документи."))
         form.addRow("Име на фирмата:", self._pair("company_name"))
         form.addRow("Адрес:", self._pair("address"))
         form.addRow("Град (с пощ. код):", self._pair("city"))
@@ -230,8 +309,9 @@ class SettingsDialog(QDialog):
         form.addRow("Лого (PNG/JPG):", _path_row(logo, self._pick_logo))
         self.logo_preview = QLabel()
         self.logo_preview.setMinimumHeight(60)
-        logo.textChanged.connect(lambda p: _show_preview(self.logo_preview, p))
-        _show_preview(self.logo_preview, logo.text())
+        logo.textChanged.connect(
+            lambda p: _show_preview(self.logo_preview, p, self.cfg.get("logo_data", "")))
+        _show_preview(self.logo_preview, logo.text(), self.cfg.get("logo_data", ""))
         form.addRow("", self.logo_preview)
         return w
 
@@ -240,7 +320,7 @@ class SettingsDialog(QDialog):
     def _invoice_tab(self):
         w = QWidget()
         form = QFormLayout(w)
-        form.addRow(QLabel(
+        form.addRow(_note(
             "Следващ номер: програмата взима по-голямото от въведеното тук и последния "
             "издаден документ + 1.\nАко продължавате ръчен кочан - въведете първия "
             "неизползван номер от него."))
@@ -263,8 +343,9 @@ class SettingsDialog(QDialog):
         signature.setPlaceholderText("подпис и печат, изрязани - най-добре PNG с прозрачен фон")
         form.addRow("Подпис (PNG/JPG):", _path_row(signature, self._pick_signature))
         self.signature_preview = QLabel()
-        signature.textChanged.connect(lambda p: _show_preview(self.signature_preview, p))
-        _show_preview(self.signature_preview, signature.text())
+        signature.textChanged.connect(
+            lambda p: _show_preview(self.signature_preview, p, self.cfg.get("signature_data", "")))
+        _show_preview(self.signature_preview, signature.text(), self.cfg.get("signature_data", ""))
         form.addRow("", self.signature_preview)
         self.signature_height_spin = QSpinBox()
         self.signature_height_spin.setRange(10, 40)
@@ -307,7 +388,7 @@ class SettingsDialog(QDialog):
     def _customs_tab(self):
         w = QWidget()
         form = QFormLayout(w)
-        form.addRow(QLabel(
+        form.addRow(_note(
             "EORI номерът е задължителен за износ извън ЕС. Издава се от Агенция Митници "
             "и се вижда в митническа декларация (напр. BGC123456789ZZZZ1)."))
         form.addRow("EORI №:", self._edit("eori"))
@@ -352,7 +433,7 @@ class SettingsDialog(QDialog):
             lambda code: incoterms_hint.setText(INCOTERMS_BG.get(code, "")))
         incoterms_hint.setText(INCOTERMS_BG.get(self.incoterms_combo.currentText(), ""))
         form.addRow("", incoterms_hint)
-        form.addRow("", QLabel(
+        form.addRow("", _note(
             "Incoterms са международните условия на доставка: определят кой плаща "
             "транспорта, застраховката и митото.\nПри пратка с DHL до клиент обикновено "
             "е DAP - вие плащате доставката, клиентът плаща митото при получаване."))
@@ -381,6 +462,16 @@ class SettingsDialog(QDialog):
         values["invoice_footer"] = self.footer_edit.toPlainText().strip()
         values["signature_height_mm"] = str(self.signature_height_spin.value())
         values["signature_on_invoices"] = "1" if self.signature_invoices_check.isChecked() else "0"
+        # копие на логото и подписа в базата - базата е обща за няколко
+        # компютъра, а файлът може да го няма (или да е на друго място)
+        for key in ("logo", "signature"):
+            path = values[key + "_path"]
+            if not path:
+                values[key + "_data"] = ""
+                continue
+            image = pdf.load_image(path)
+            if not image.isNull():
+                values[key + "_data"] = pdf.image_to_data(image)
         models.save_settings(values)
 
         settings.set_value("backup_dir", self.backup_dir_edit.text().strip())

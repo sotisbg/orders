@@ -1,13 +1,14 @@
 """Генериране на PDF документи: фактури (BG / EN / двуезични), проформи,
 кредитни известия, Commercial Invoice и справки. Без външни библиотеки -
 HTML се рендира през QTextDocument и се печата в PDF чрез QPrinter."""
+import base64
 import csv
 import os
 import re
 from datetime import date
 from html import escape
 
-from PySide6.QtCore import QMarginsF, QSizeF, QUrl
+from PySide6.QtCore import QBuffer, QIODevice, QMarginsF, QSizeF, QUrl
 from PySide6.QtGui import (
     QFont, QGuiApplication, QImage, QImageReader, QPageLayout, QPageSize,
     QFontMetricsF, QTextDocument,
@@ -50,6 +51,45 @@ def load_image(path: str) -> QImage:
     return image
 
 
+def image_to_data(image: QImage) -> str:
+    """Картинката като PNG в base64 - за пазене в базата."""
+    buffer = QBuffer()
+    buffer.open(QIODevice.WriteOnly)
+    image.save(buffer, "PNG")
+    return base64.b64encode(bytes(buffer.data())).decode("ascii")
+
+
+def settings_image(cfg, key: str) -> QImage:
+    """Лого/подпис от Настройки: от файла, ако се чете, иначе от копието в
+    базата (базата е обща за няколко компютъра, а пътят - не винаги)."""
+    image = load_image((cfg.get(key + "_path") or "").strip())
+    if image.isNull() and cfg.get(key + "_data"):
+        try:
+            image = QImage.fromData(base64.b64decode(cfg[key + "_data"]))
+        except ValueError:
+            image = QImage()
+    return image
+
+
+def backfill_settings_images() -> None:
+    """При стартиране: ако файлът на логото/подписа се чете, а копие в базата
+    още няма (или е остаряло), го записва - за другите компютри."""
+    cfg = models.get_settings()
+    values = {}
+    for key in ("logo", "signature"):
+        path = (cfg.get(key + "_path") or "").strip()
+        if not path:
+            continue
+        image = load_image(path)
+        if image.isNull():
+            continue
+        data = image_to_data(image)
+        if data != cfg.get(key + "_data"):
+            values[key + "_data"] = data
+    if values:
+        models.save_settings(values)
+
+
 # Картинките (лого, подпис) се вграждат като ресурси в документа, а не като
 # file:/// връзки - така не зависят от пътя и от разширението на файла.
 _IMAGES: dict = {}
@@ -62,8 +102,7 @@ def _mm_to_px(mm: float) -> int:
     return round(mm / 25.4 * dpi)
 
 
-def _image_tag(path: str, name: str, height: int, max_width: int = 0) -> str:
-    image = load_image(path)
+def _image_tag(image: QImage, name: str, height: int, max_width: int = 0) -> str:
     if image.isNull():
         return ""
     if image.hasAlphaChannel():
@@ -199,12 +238,12 @@ def _signature(cfg, enabled: bool = True) -> str:
         height_mm = float(cfg.get("signature_height_mm") or SIGNATURE_HEIGHT_MM)
     except ValueError:
         height_mm = SIGNATURE_HEIGHT_MM
-    return _image_tag(cfg.get("signature_path") or "", "res-signature",
+    return _image_tag(settings_image(cfg, "signature"), "res-signature",
                       _mm_to_px(height_mm), _mm_to_px(SIGNATURE_MAX_WIDTH_MM))
 
 
 def _logo(cfg) -> str:
-    return _image_tag(cfg.get("logo_path") or "", "res-logo", 55)
+    return _image_tag(settings_image(cfg, "logo"), "res-logo", 55)
 
 
 def buyer_address_text(inv) -> str:

@@ -11,12 +11,13 @@ from app.ui.kanban_tab import KanbanTab
 from app.ui.orders_tab import OrdersTab
 from app.ui.stock_tab import StockTab
 from app.ui.suppliers_tab import SuppliersTab
+from app.ui.widgets import size_to_screen
 
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("AstroReflect - Поръчки")
-        self.resize(1450, 800)
+        size_to_screen(self, 0.95, 0.92, 1450, 800)
 
         self.tabs = QTabWidget()
         self.orders_tab = OrdersTab()

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
 
 from app import models
 from app.ui import hints
+from app.ui.widgets import size_to_screen
 from app.statuses import (
     COATING_TYPES, MATERIALS, ORDER_TYPES, PAYMENT_STATUSES, REFIGURE_START, is_refigure,
     status_label, statuses_for,
@@ -37,7 +38,7 @@ class OrderDialog(QDialog):
         self._mirror_rows_to_delete = []
         self._next_suggested_blank = None
         self._clients_by_name = {}
-        self.resize(900, 650)
+        size_to_screen(self, 0.9, 0.9, 900, 650)
 
         layout = QVBoxLayout(self)
         form = QFormLayout()

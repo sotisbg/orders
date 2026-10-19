@@ -153,7 +153,10 @@ class InvoicesTab(QWidget):
         for b in (new_btn, edit_btn, pdf_btn, ci_btn, self.from_proforma_btn, pay_btn, more_btn):
             toolbar.addWidget(b)
         toolbar.addStretch()
+        layout.addLayout(toolbar)
 
+        # филтрите на втори ред - иначе прозорецът не се побира на малък екран
+        toolbar = QHBoxLayout()
         self.type_filter = QComboBox()
         self.type_filter.addItem("Всички документи", None)
         for code, (bg, _en) in DOC_TYPES.items():
@@ -172,6 +175,7 @@ class InvoicesTab(QWidget):
         for w in (self.type_filter, self.unpaid_check, QLabel("от"), self.from_date,
                   QLabel("до"), self.to_date, self.search_edit):
             toolbar.addWidget(w)
+        toolbar.addStretch()
         layout.addLayout(toolbar)
 
         self.table = QTableWidget(0, len(COLS))

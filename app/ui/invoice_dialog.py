@@ -1,5 +1,4 @@
 from PySide6.QtCore import QDate, Qt
-from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox,
     QDoubleSpinBox, QFormLayout, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView,
@@ -11,7 +10,7 @@ from app import models, pdf, settings
 from app.invoice_lines import mirror_lines, strip_customs_part
 from app.statuses import is_refigure
 from app.ui import hints
-from app.ui.widgets import TwoLineEdit
+from app.ui.widgets import TwoLineEdit, scrollable, size_to_screen
 from app.company import (
     CURRENCIES, DOC_TYPES, EXPORT_REASONS, INCOTERMS, INCOTERMS_BG, LANGUAGES,
     ORIGIN_DECLARATION_TEMPLATE, PAYMENT_METHODS, VAT_REGIMES, suggest_language,
@@ -70,10 +69,12 @@ class InvoiceDialog(QDialog):
         self.cfg = models.get_settings()
         self._clients_by_name = {}
         self._loading = True
-        screen = QGuiApplication.primaryScreen().availableGeometry()
-        self.resize(min(1150, int(screen.width() * 0.95)), min(820, int(screen.height() * 0.9)))
+        size_to_screen(self, 0.95, 0.9, 1150, 820)
 
-        layout = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        body = QWidget()
+        layout = QVBoxLayout(body)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addLayout(self._build_header())
         layout.addWidget(self._build_buyer_and_vat())
 
@@ -85,6 +86,10 @@ class InvoiceDialog(QDialog):
         export_scroll.setWidget(self._build_export_tab())
         self.export_tab_index = self.tabs.addTab(export_scroll, "Износ / Commercial Invoice")
         layout.addWidget(self.tabs, 1)
+        # горната част в плъзгач - на малък екран сумите и бутоните остават видими
+        self.tabs.setMinimumHeight(220)
+        outer.addWidget(scrollable(body), 1)
+        layout = outer
 
         self.totals_label = QLabel()
         self.totals_label.setAlignment(Qt.AlignRight)
