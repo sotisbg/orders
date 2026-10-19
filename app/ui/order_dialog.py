@@ -10,7 +10,10 @@ from PySide6.QtWidgets import (
 
 from app import models
 from app.ui import hints
-from app.statuses import COATING_TYPES, MATERIALS, PAYMENT_STATUSES, STATUS_LABELS, STATUS_ORDER
+from app.statuses import (
+    COATING_TYPES, MATERIALS, ORDER_TYPES, PAYMENT_STATUSES, REFIGURE_START, is_refigure,
+    status_label, statuses_for,
+)
 
 
 MIRROR_COLS = ["Диаметър\n(мм)", "Дебелина\n(мм)", "Спецификация",
@@ -40,6 +43,10 @@ class OrderDialog(QDialog):
         form = QFormLayout()
 
         self.order_number_edit = QLineEdit()
+        self.type_combo = QComboBox()
+        for code, label in ORDER_TYPES.items():
+            self.type_combo.addItem(label, code)
+        self.type_combo.currentIndexChanged.connect(self._on_type_changed)
         self.client_combo = QComboBox()
         self.client_combo.setEditable(True)
         self._load_clients()
@@ -59,7 +66,7 @@ class OrderDialog(QDialog):
         self.payment_combo.addItems(PAYMENT_STATUSES)
         self.notes_edit = QPlainTextEdit()
         self.notes_edit.setFixedHeight(70)
-        for field in (self.order_number_edit, self.client_combo, self.country_edit,
+        for field in (self.order_number_edit, self.type_combo, self.client_combo, self.country_edit,
                       self.invoice_number_edit, self.invoice_amount_edit, self.payment_combo):
             field.setMinimumWidth(300)
 
@@ -71,6 +78,7 @@ class OrderDialog(QDialog):
         deadline_row.addWidget(self.deadline_none)
 
         form.addRow("№ на поръчка:", self.order_number_edit)
+        form.addRow("Вид:", self.type_combo)
         form.addRow("Клиент:", self.client_combo)
         form.addRow("Държава:", self.country_edit)
         form.addRow("Дата на заявка:", order_date_row)
@@ -134,6 +142,7 @@ class OrderDialog(QDialog):
         order, mirrors = models.get_order(order_id)
         self.setWindowTitle(f"Поръчка № {order['order_number']}")
         self.order_number_edit.setText(order["order_number"])
+        self.type_combo.setCurrentIndex(max(self.type_combo.findData(order["order_type"] or "sale"), 0))
         self.client_combo.setCurrentText(order["client_name"])
         self.country_edit.setText(order["client_country"] or "")
         if order["order_date"]:
@@ -153,6 +162,38 @@ class OrderDialog(QDialog):
         self.notes_edit.setPlainText(order["notes"] or "")
         for m in mirrors:
             self.add_mirror_row(m)
+
+    def _order_type(self) -> str:
+        return self.type_combo.currentData() or "sale"
+
+    def _fill_status_combo(self, combo: QComboBox, current: str):
+        """Статусите според вида поръчка; при рефигуриране потокът започва
+        от "Получено". Статус извън потока (стари данни) остава избираем."""
+        order_type = self._order_type()
+        combo.blockSignals(True)
+        combo.clear()
+        codes = list(statuses_for(order_type))
+        if current and current not in codes:
+            codes.insert(0, current)
+        for s in codes:
+            combo.addItem(status_label(s, order_type), s)
+        combo.setCurrentIndex(max(combo.findData(current), 0))
+        combo.blockSignals(False)
+
+    def _on_type_changed(self, *_):
+        refigure = is_refigure(self._order_type())
+        for row in range(self.mirror_table.rowCount()):
+            combo = self.mirror_table.cellWidget(row, 6)
+            current = combo.currentData()
+            header_item = self.mirror_table.verticalHeaderItem(row)
+            is_new = not (header_item and header_item.data(Qt.UserRole))
+            if refigure and is_new and current in ("no_blank", "blank_ordered", "hollowed"):
+                current = REFIGURE_START
+                self.mirror_table.cellWidget(row, 3).clear()
+            elif not refigure and is_new and current == REFIGURE_START:
+                current = "no_blank"
+            self._fill_status_combo(combo, current)
+        self.mirror_table.resizeColumnsToContents()
 
     def add_mirror_row(self, mirror=None):
         row = self.mirror_table.rowCount()
@@ -175,8 +216,6 @@ class OrderDialog(QDialog):
         material.setEditable(True)
         material.addItems(MATERIALS)
         status = QComboBox()
-        for s in STATUS_ORDER:
-            status.addItem(STATUS_LABELS[s], s)
         notes = QLineEdit()
 
         if mirror is not None:
@@ -186,16 +225,19 @@ class OrderDialog(QDialog):
             blank.setText(mirror["blank_number"] or "")
             coating.setCurrentText(mirror["coating_type"] or "")
             material.setCurrentText(mirror["material"] or "")
-            idx = status.findData(mirror["status"])
-            status.setCurrentIndex(max(idx, 0))
+            self._fill_status_combo(status, mirror["status"])
             notes.setText(mirror["notes"] or "")
             row_id = mirror["id"]
         else:
             row_id = None
-            if self._next_suggested_blank is None:
+            refigure = is_refigure(self._order_type())
+            self._fill_status_combo(status, REFIGURE_START if refigure else "no_blank")
+            if refigure:
+                pass  # огледалото е на клиента - няма наша заготовка
+            elif self._next_suggested_blank is None:
                 suggested = models.next_blank_number()
                 self._next_suggested_blank = int(suggested) if suggested else None
-            if self._next_suggested_blank is not None:
+            if not refigure and self._next_suggested_blank is not None:
                 blank.setText(str(self._next_suggested_blank))
                 self._next_suggested_blank += 1
 
@@ -256,12 +298,12 @@ class OrderDialog(QDialog):
         if self.order_id is None:
             self.order_id = models.create_order(
                 order_number, client_id, order_date, deadline_date,
-                invoice_number, invoice_amount, payment_status, notes,
+                invoice_number, invoice_amount, payment_status, notes, self._order_type(),
             )
         else:
             models.update_order(
                 self.order_id, order_number, client_id, order_date, deadline_date,
-                invoice_number, invoice_amount, payment_status, notes,
+                invoice_number, invoice_amount, payment_status, notes, self._order_type(),
             )
 
         for row_id in self._mirror_rows_to_delete:

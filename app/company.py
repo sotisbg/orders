@@ -80,6 +80,19 @@ VAT_REGIMES = {
         "VAT exempt export, Art. 146 Directive 2006/112/EC",
     ),
     "eu_b2c": ("Физическо лице в ЕС - ДДС 20%", 20, "", ""),
+    # услуги (рефигуриране = работа върху движима вещ на клиента): при фирма
+    # мястото на изпълнение е при получателя (чл. 21, ал. 2 ЗДДС); при
+    # физическо лице - където е извършена работата, т.е. ДДС 20%
+    "eu_b2b_service": (
+        "ЕС фирма с ДДС № - услуга (обратно начисляване)", 0,
+        "чл. 21, ал. 2 от ЗДДС - обратно начисляване",
+        "Reverse charge, Art. 196 Directive 2006/112/EC",
+    ),
+    "export_service": (
+        "Фирма извън ЕС - услуга", 0,
+        "чл. 21, ал. 2 от ЗДДС - мястото на изпълнение е извън България",
+        "Not subject to EU VAT, place of supply outside the EU, Art. 44 Directive 2006/112/EC",
+    ),
     "other": ("Друго (ръчно)", 0, "", ""),
 }
 
@@ -109,12 +122,14 @@ def is_eu(country: str) -> bool:
     return (country or "").strip().lower() in EU_COUNTRIES
 
 
-def suggest_vat_regime(country: str, vat_number: str) -> str:
+def suggest_vat_regime(country: str, vat_number: str, service: bool = False) -> str:
     if is_bulgaria(country):
         return "domestic"
     if is_eu(country):
-        return "eu_b2b" if (vat_number or "").strip() else "eu_b2c"
-    return "export"
+        if (vat_number or "").strip():
+            return "eu_b2b_service" if service else "eu_b2b"
+        return "eu_b2c"
+    return "export_service" if service else "export"
 
 
 def suggest_language(country: str) -> str:

@@ -174,6 +174,8 @@ class OrdersTab(QWidget):
                 f"{n}×{d:g}мм" if n > 1 else f"{d:g}мм"
                 for d, n in sorted(diam_counts.items())
             )
+            if od["order_type"] == "refigure":
+                diameters = f"{diameters} рефиг." if diameters else "рефиг."
             done = sum(1 for m in mirrors if m["status"] == "shipped_done")
             cancelled = sum(1 for m in mirrors if m["status"] == "cancelled")
             active = len(mirrors) - cancelled

@@ -8,7 +8,7 @@ from app import models
 from app.ui import hints
 from app.statuses import (
     COATING_TYPES, MATERIALS, STATUS_COLORS, STATUS_LABELS, STATUS_LABELS_LONG,
-    STATUS_ORDER, next_status, prev_status,
+    STATUS_ORDER, is_refigure, next_status, prev_status, status_label,
 )
 
 VISIBLE_STATUSES = [s for s in STATUS_ORDER if s != "cancelled"]
@@ -28,7 +28,11 @@ class MirrorCard(QFrame):
 
         diam = f"{mirror['diameter_mm']:g} мм" if mirror["diameter_mm"] else "?"
         blank = mirror["blank_number"] or "—"
-        title = QLabel(f"<b>{diam}</b>  ·  заготовка №{blank}")
+        refigure = is_refigure(mirror["order_type"])
+        if refigure:
+            title = QLabel(f"<b>{diam}</b>  ·  <span style='color:#7a3e9d;'>рефигуриране</span>")
+        else:
+            title = QLabel(f"<b>{diam}</b>  ·  заготовка №{blank}")
         layout.addWidget(title)
 
         if mirror["thickness_mm"]:
@@ -47,8 +51,8 @@ class MirrorCard(QFrame):
             layout.addWidget(assign_btn)
 
         status = mirror["status"]
-        status_badge = QLabel(STATUS_LABELS[status])
-        status_badge.setToolTip(STATUS_LABELS_LONG[status])
+        status_badge = QLabel(status_label(status, mirror["order_type"]))
+        status_badge.setToolTip(status_label(status, mirror["order_type"], long=True))
         status_badge.setWordWrap(True)
         status_badge.setStyleSheet(
             f"background: {STATUS_COLORS[status]}; color: #000; padding: 2px 6px;"
@@ -64,7 +68,7 @@ class MirrorCard(QFrame):
         btn_row = QHBoxLayout()
         prev_btn = QPushButton("←")
         prev_btn.setFixedWidth(32)
-        prev_btn.clicked.connect(lambda: self._move(prev_status))
+        prev_btn.clicked.connect(lambda: self._set(prev_status(mirror["status"], mirror["order_type"])))
         next_btn = QPushButton("→")
         next_btn.setFixedWidth(32)
         next_btn.clicked.connect(lambda: self._move(next_status))
@@ -86,8 +90,11 @@ class MirrorCard(QFrame):
             return
         if QMessageBox.question(
             self, "Смяна на статус",
-            f"Да сменя ли статуса на заготовка №{self.mirror['blank_number'] or '—'} "
-            f"на \"{STATUS_LABELS[new_status]}\"?",
+            f"Да сменя ли статуса на "
+            + (f"огледалото за рефигуриране на {self.mirror['client_name']}"
+               if is_refigure(self.mirror["order_type"])
+               else f"заготовка №{self.mirror['blank_number'] or '—'}")
+            + f" на \"{status_label(new_status, self.mirror['order_type'])}\"?",
         ) != QMessageBox.Yes:
             return
         models.set_mirror_status(self.mirror["id"], new_status)

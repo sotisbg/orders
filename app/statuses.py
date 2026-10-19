@@ -48,6 +48,36 @@ STATUS_COLORS = {
     "cancelled": "#ffe1e4",
 }
 
+# Вид поръчка: изработка на ново огледало или рефигуриране (полиране и
+# параболизиране) на огледало, което клиентът изпраща и получава обратно.
+ORDER_TYPES = {"sale": "Изработка", "refigure": "Рефигуриране"}
+
+# Огледалото за рефигуриране влиза в общия поток от по-късен етап: няма
+# заготовка, вдълбаване и шлифоване - получено е готово за полиране.
+REFIGURE_START = "ground"
+REFIGURE_STATUSES = STATUS_ORDER[STATUS_ORDER.index(REFIGURE_START):]
+REFIGURE_LABELS = {REFIGURE_START: "Получено"}
+REFIGURE_LABELS_LONG = {
+    REFIGURE_START: "Огледалото на клиента е получено, чака полиране и параболизиране",
+}
+
+
+def is_refigure(order_type) -> bool:
+    return (order_type or "") == "refigure"
+
+
+def status_label(status: str, order_type=None, long: bool = False) -> str:
+    if is_refigure(order_type):
+        own = (REFIGURE_LABELS_LONG if long else REFIGURE_LABELS).get(status)
+        if own:
+            return own
+    return (STATUS_LABELS_LONG if long else STATUS_LABELS)[status]
+
+
+def statuses_for(order_type) -> list:
+    return REFIGURE_STATUSES if is_refigure(order_type) else STATUS_ORDER
+
+
 COATING_TYPES = ["", "SAP", "SAP-EH"]
 
 # Материал на заготовката; полето е редактируемо, списъкът е само за избор.
@@ -67,8 +97,9 @@ def next_status(status: str) -> str:
     return STATUS_ORDER[min(idx + 1, len(STATUS_ORDER) - 2)]
 
 
-def prev_status(status: str) -> str:
+def prev_status(status: str, order_type=None) -> str:
     if status == "cancelled":
         return status
     idx = STATUS_ORDER.index(status)
-    return STATUS_ORDER[max(idx - 1, 0)]
+    first = STATUS_ORDER.index(REFIGURE_START) if is_refigure(order_type) else 0
+    return STATUS_ORDER[max(idx - 1, min(first, idx))]

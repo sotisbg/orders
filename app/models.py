@@ -153,7 +153,7 @@ def find_order_by_number(order_number: str) -> Optional[int]:
 
 def create_order(order_number: Optional[str], client_id: int, order_date: str,
                   deadline_date: str, invoice_number: str, invoice_amount: str,
-                  payment_status: str, notes: str) -> int:
+                  payment_status: str, notes: str, order_type: str = "sale") -> int:
     conn = db.connect()
     try:
         row = conn.execute("SELECT MAX(id) AS m FROM orders").fetchone()
@@ -163,10 +163,10 @@ def create_order(order_number: Optional[str], client_id: int, order_date: str,
         conn.execute(
             """INSERT INTO orders
                (id, order_number, client_id, order_date, deadline_date, invoice_number,
-                invoice_amount, payment_status, notes, created_at)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                invoice_amount, payment_status, notes, created_at, order_type)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (order_id, order_number, client_id, order_date, deadline_date, invoice_number,
-             invoice_amount, payment_status, notes, datetime.now().isoformat()),
+             invoice_amount, payment_status, notes, datetime.now().isoformat(), order_type),
         )
         conn.commit()
         return order_id
@@ -176,15 +176,15 @@ def create_order(order_number: Optional[str], client_id: int, order_date: str,
 
 def update_order(order_id: int, order_number: str, client_id: int, order_date: str,
                   deadline_date: str, invoice_number: str, invoice_amount: str,
-                  payment_status: str, notes: str) -> None:
+                  payment_status: str, notes: str, order_type: str = "sale") -> None:
     conn = db.connect()
     try:
         conn.execute(
             """UPDATE orders SET order_number=?, client_id=?, order_date=?, deadline_date=?,
-               invoice_number=?, invoice_amount=?, payment_status=?, notes=?
+               invoice_number=?, invoice_amount=?, payment_status=?, notes=?, order_type=?
                WHERE id=?""",
             (order_number, client_id, order_date, deadline_date, invoice_number,
-             invoice_amount, payment_status, notes, order_id),
+             invoice_amount, payment_status, notes, order_type, order_id),
         )
         conn.commit()
     finally:
@@ -324,7 +324,8 @@ def list_mirrors_by_status():
     conn = db.connect()
     try:
         rows = conn.execute(
-            """SELECT m.*, o.order_number AS order_number, c.name AS client_name
+            """SELECT m.*, o.order_number AS order_number, o.order_type AS order_type,
+                      c.name AS client_name
                FROM mirrors m
                LEFT JOIN orders o ON o.id = m.order_id
                LEFT JOIN clients c ON c.id = o.client_id

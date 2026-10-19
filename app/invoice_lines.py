@@ -9,6 +9,12 @@ CUSTOMS_PART_RE = re.compile(
 MIRROR_PREFIX_BG = "Параболично огледало за телескоп"
 MIRROR_PREFIX_EN = "Parabolic telescope mirror"
 
+# рефигуриране - във фактурата е услуга; в Commercial Invoice стоката е
+# самото огледало на клиента, което се връща (HS кодът е същият 9001.90)
+REFIGURE_PREFIX_BG = "Рефигуриране (полиране и параболизиране) на огледало за телескоп на клиента"
+REFIGURE_PREFIX_EN = "Refiguring (polishing and parabolizing) of customer's telescope mirror"
+RETURNED_PREFIX_EN = "Customer's own telescope mirror"
+
 
 def strip_customs_part(text: str) -> str:
     return CUSTOMS_PART_RE.sub("", text or "", count=1)
@@ -59,7 +65,52 @@ def mirror_line(mirror, cfg, customs: bool = True) -> dict:
     }
 
 
-def mirror_lines(mirrors, cfg, customs: bool = True) -> list:
+def _mirror_details(mirror) -> tuple:
+    """Дебелина, спецификация и покритие като части от описанието (BG, EN)."""
+    bg, en = [], []
+    if mirror["thickness_mm"]:
+        bg.append(f"дебелина {mirror['thickness_mm']:g} мм")
+        en.append(f"thickness {mirror['thickness_mm']:g} mm")
+    spec = ", ".join(p.strip(" ,") for p in (mirror["spec_text"] or "").splitlines() if p.strip(" ,"))
+    if spec:
+        bg.append(spec)
+        en.append(spec)
+    if mirror["coating_type"]:
+        bg.append(f"покритие {mirror['coating_type']}")
+        en.append(f"{mirror['coating_type']} coating")
+    return bg, en
+
+
+def refigure_line(mirror, cfg) -> dict:
+    """Ред за фактура за рефигуриране - услуга върху огледало на клиента.
+    Произходът остава празен: огледалото не е наш продукт и рефигурирането
+    не му сменя произхода - попълва се ръчно, ако е известен."""
+    d = mirror["diameter_mm"]
+    bg = [REFIGURE_PREFIX_BG + (f" Ø{d:g} мм" if d else "")]
+    en = [REFIGURE_PREFIX_EN + (f" Ø{d:g} mm" if d else "")]
+    more_bg, more_en = _mirror_details(mirror)
+    text = (", ".join(bg + more_bg), ", ".join(en + more_en))
+    return {
+        "description": text[0], "description_en": text[1],
+        "unit": "услуга", "qty": 1, "unit_price": 0,
+        "hs_code": cfg.get("hs_code", ""), "origin": "",
+        "mirror_id": mirror["id"], "variants": {"full": text, "short": text},
+    }
+
+
+def returned_description(line, mirror) -> str:
+    """Описание в Commercial Invoice за огледало, върнато след рефигуриране."""
+    d = mirror["diameter_mm"] if mirror else None
+    _mat_bg, mat_en = material_text(mirror["material"] if mirror else "")
+    parts = [RETURNED_PREFIX_EN + (f" Ø{d:g} mm" if d else ""), mat_en,
+             "optically worked, unmounted"]
+    if mirror:
+        parts += _mirror_details(mirror)[1]
+    return (", ".join(parts) + ", returned after refiguring (polishing and parabolizing) "
+            "- value = refiguring service only, the mirror is the customer's property")
+
+
+def mirror_lines(mirrors, cfg, customs: bool = True, refigure: bool = False) -> list:
     """Редове за фактура от огледалата в поръчката: еднаквите огледала
     (същото описание) се събират в един ред с бройка; отказаните се пропускат."""
     lines = []
@@ -67,7 +118,7 @@ def mirror_lines(mirrors, cfg, customs: bool = True) -> list:
     for m in mirrors:
         if m["status"] == "cancelled":
             continue
-        line = mirror_line(m, cfg, customs)
+        line = refigure_line(m, cfg) if refigure else mirror_line(m, cfg, customs)
         key = line["variants"]["full"][0]
         same = by_desc.get(key)
         if same is not None:
@@ -93,6 +144,14 @@ def full_description(line, mirrors, cfg) -> tuple:
     "оптически обработено, немонтирано", както го изисква HS кодът, дори ако
     във фактурата редът е записан с краткото описание."""
     bg, en = line["description"] or "", line["description_en"] or ""
+    if en.startswith(REFIGURE_PREFIX_EN) or bg.startswith(REFIGURE_PREFIX_BG):
+        candidates = [m for m in mirrors if m["status"] != "cancelled"]
+        mirror = next((m for m in candidates if m["id"] == line["mirror_id"]), None)
+        if mirror is None:
+            mirror = next((m for m in candidates if m["diameter_mm"]
+                           and f"Ø{m['diameter_mm']:g} m" in en), None)
+        text = returned_description(line, mirror)
+        return text, text
     if CUSTOMS_PART_RE.search(en) or CUSTOMS_PART_RE.search(bg):
         return bg, en
     candidates = [m for m in mirrors if m["status"] != "cancelled"]

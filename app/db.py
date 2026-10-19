@@ -37,7 +37,8 @@ CREATE TABLE IF NOT EXISTS orders (
     invoice_amount TEXT,
     payment_status TEXT,
     notes TEXT,
-    created_at TEXT
+    created_at TEXT,
+    order_type TEXT
 );
 
 CREATE TABLE IF NOT EXISTS mirrors (
@@ -190,6 +191,9 @@ def _migrate(conn) -> None:
     if "orders" in tables and "order_number" not in _column_names(conn, "orders"):
         conn.execute("ALTER TABLE orders ADD COLUMN order_number TEXT")
         conn.execute("UPDATE orders SET order_number = CAST(id AS TEXT) WHERE order_number IS NULL")
+    if "orders" in tables and "order_type" not in _column_names(conn, "orders"):
+        # 'sale' = изработка на ново огледало, 'refigure' = рефигуриране на огледало на клиента
+        conn.execute("ALTER TABLE orders ADD COLUMN order_type TEXT")
 
     if "mirrors" in tables:
         cols = _column_names(conn, "mirrors")

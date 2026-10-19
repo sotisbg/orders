@@ -15,7 +15,7 @@ from PySide6.QtGui import (
 from PySide6.QtPrintSupport import QPrinter
 
 from app import models, settings
-from app.invoice_lines import full_description
+from app.invoice_lines import RETURNED_PREFIX_EN, full_description
 from app.company import (
     DOC_TYPES, EXPORT_REASONS, PAYMENT_METHODS, VAT_REGIMES, amount_in_words,
 )
@@ -434,7 +434,7 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
             bank = L.pick(cfg["bank"], cfg["bank_en"], " / ")
             info.append(("IBAN", f'<b>{_e(cfg["iban"])}</b>'
                          + (f' &nbsp; BIC: <b>{_e(cfg["bic"])}</b>' if cfg["bic"] else "")
-                         + (f" &nbsp; {bank}" if bank else "")))
+                         + (f"<br>{bank}" if bank else "")))
     advance = advance_terms(inv, totals["total"], currency, L)
     if advance:
         info.append((L("Условия на плащане", "Payment terms"), advance))
@@ -451,26 +451,33 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
                    "The invoice will be issued upon payment.")
     issued_by = L.pick(cfg["issued_by"], cfg["issued_by_en"])
     signature = _signature(cfg, cfg.get("signature_on_invoices") == "1")
-    if signature:
-        # страницата е почти пълна - подписът/печатът е вдясно до данните за
-        # плащане, точно над "Съставил", а не на собствен ред отдолу
-        info_html = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
-                     f'<td width="66%" valign="top">{info_html}</td>'
-                     f'<td width="34%" align="right" valign="bottom">{signature}</td></tr></table>')
+    # с печат подписите са в по-тясна колона вляво от него - по-къса линия
+    dots = "." * (22 if signature else 31)
+    left_w = 58 if signature else 50
     signatures = (
         '<table width="100%" cellspacing="0" cellpadding="2"><tr>'
-        f'<td width="50%" valign="bottom">{L("Получател", "Received by")}: '
+        f'<td width="{left_w}%" valign="bottom">{L("Получател", "Received by")}: '
         + (f'<b>{_e(inv["buyer_mol"])}</b> ' if inv["buyer_mol"] else "")
-        + '...............................</td>'
-        f'<td width="50%" align="right" valign="bottom">{L("Съставил", "Issued by")}: '
-        f'<b>{issued_by}</b> {"" if signature else "..............................."}</td></tr></table>'
+        + f'{dots}</td>'
+        f'<td width="{100 - left_w}%" align="right" valign="bottom">{L("Съставил", "Issued by")}: '
+        # двуезично с печат колоната е тясна - името е на отделен ред
+        + ("<br>" if signature and L.lang == "bgen" else "")
+        + f'<b>{issued_by}</b> {"" if signature else "..............................."}</td></tr></table>'
     )
+    if signature:
+        # страницата е почти пълна - подписът/печатът е вдясно до данните за
+        # плащане и подписите, долният му край е на реда на "Съставил"
+        bottom = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+                  f'<td width="80%" valign="top">{info_html}<br>{signatures}</td>'
+                  f'<td width="20%" align="right" valign="bottom">{signature}</td></tr></table>')
+    else:
+        bottom = f"{info_html}<br><br>{signatures}"
     footer_lines = [x for x in (notice, _e(cfg.get("invoice_footer") or "")) if x]
     footer = (f'<p style="font-size:7pt; color:#777;">{"<br>".join(footer_lines)}</p>'
               if footer_lines else "")
 
     return (f"{head}<br>{dates_html}<br>{parties}<br>{items}<br>{sums_html}"
-            f'<br clear="all"><br>{info_html}{"" if signature else "<br>"}<br>{signatures}{footer}')
+            f'<br clear="all"><br>{bottom}{footer}')
 
 
 def invoice_copies_html(inv, lines, cfg) -> str:
@@ -518,12 +525,18 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
             ("Address", _e(buyer_address_text(inv))),
         ])
 
+    # огледало на клиента, върнато след рефигуриране, не е с български
+    # произход - тогава произходът е по редове (колона Origin)
+    returned = any(full_description(l, mirrors, cfg)[1].startswith(RETURNED_PREFIX_EN)
+                   for l in lines)
+    origins = {(l["origin"] or "").strip() for l in lines}
+    origin_text = "Bulgaria (EU)" if not returned and origins <= {"BG", ""} else "See items"
     ref = inv["number"]
     details = [
         ("Invoice No", _e(ref)),
         ("Date", fmt_date(inv["issue_date"])),
         ("Order No", _e(inv["order_number"])),
-        ("Country of origin", "Bulgaria (EU)"),
+        ("Country of origin", origin_text),
         ("Country of destination", _e(inv["buyer_country"])),
         ("Incoterms® 2020", _e(" ".join(x for x in (inv["incoterms"], inv["incoterms_place"]) if x))),
         ("Transport / carrier", _e(inv["transport"])),
@@ -563,7 +576,7 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
             f'<td {td} align="center">{_e(line["hs_code"])}</td>'
             f'<td {td} align="center">{_e(line["origin"])}</td>'
             f'<td {td} align="right">{fmt_qty(line["qty"])}</td>'
-            f'<td {td} align="center">{_e(unit_text(line["unit"], "en"))}</td>'
+            f'<td {td} align="center">{_e("pcs" if desc_en.startswith(RETURNED_PREFIX_EN) else unit_text(line["unit"], "en"))}</td>'
             f'<td {td} align="right">{fmt_money(line["unit_price"])}</td>'
             f'<td {td} align="right">{fmt_money(amount)}</td></tr>'
         )

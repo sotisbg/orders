@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
 
 from app import models, pdf, settings
 from app.invoice_lines import mirror_lines, strip_customs_part
+from app.statuses import is_refigure
 from app.ui import hints
 from app.ui.widgets import TwoLineEdit
 from app.company import (
@@ -41,7 +42,7 @@ def _qdate(iso: str) -> QDate:
     return QDate.fromString((iso or "")[:10], "yyyy-MM-dd")
 
 
-CUSTOMS_REGIMES = ("export",)
+CUSTOMS_REGIMES = ("export", "export_service")
 
 
 class InvoiceDialog(QDialog):
@@ -64,6 +65,7 @@ class InvoiceDialog(QDialog):
         self.invoice_kind = "advance" if advance else ""
         self.related_id = None
         self.order_id = order_id
+        self.refigure = False   # документът е по поръчка за рефигуриране (услуга)
         self.client_id = None
         self.cfg = models.get_settings()
         self._clients_by_name = {}
@@ -391,11 +393,14 @@ class InvoiceDialog(QDialog):
 
     def _load_order(self, order_id):
         order, mirrors = models.get_order(order_id)
+        self.refigure = is_refigure(order["order_type"])
+        if self.refigure:
+            self.reason_combo.setCurrentText("Repair / return")
         self.order_edit.setText(order["order_number"])
         client = models.get_client(order["client_id"])
         self.client_combo.setCurrentText(client["name"])
         self._fill_buyer_from_client(client)
-        for line in mirror_lines(mirrors, self.cfg, self._customs()):
+        for line in mirror_lines(mirrors, self.cfg, self._customs(), self.refigure):
             self.add_line(line)
         self.payment_combo.setCurrentIndex(self.payment_combo.findData("bank"))
         if self.type_combo.currentData() == "invoice":
@@ -444,6 +449,9 @@ class InvoiceDialog(QDialog):
             self.related_id = inv["related_id"]
             self.related_edit.setText(inv["related_number"] or "")
         self.order_id = inv["order_id"]
+        if inv["order_id"] is not None:
+            order, _m = models.get_order(inv["order_id"])
+            self.refigure = order is not None and is_refigure(order["order_type"])
         self.order_edit.setText(inv["order_number"] or "")
         self.client_id = inv["client_id"]
         self.client_combo.setCurrentText(inv["buyer_name"] or "")
@@ -499,7 +507,8 @@ class InvoiceDialog(QDialog):
             self._fill_buyer_from_client(models.get_client(client["id"]))
 
     def _suggest_regime(self):
-        code = suggest_vat_regime(self.buyer["buyer_country"].text(), self.buyer["buyer_vat"].text())
+        code = suggest_vat_regime(self.buyer["buyer_country"].text(), self.buyer["buyer_vat"].text(),
+                                  self.refigure)
         self.regime_combo.setCurrentIndex(self.regime_combo.findData(code))
         self._on_regime_changed()
 
@@ -625,8 +634,8 @@ class InvoiceDialog(QDialog):
         if order_id is None:
             QMessageBox.information(self, "Няма поръчка", "Въведете валиден № на поръчка.")
             return
-        _order, mirrors = models.get_order(order_id)
-        for line in mirror_lines(mirrors, self.cfg, self._customs()):
+        order, mirrors = models.get_order(order_id)
+        for line in mirror_lines(mirrors, self.cfg, self._customs(), is_refigure(order["order_type"])):
             self.add_line(line)
 
     def _on_line_changed(self, item):
@@ -751,7 +760,7 @@ class InvoiceDialog(QDialog):
                                 "Известието трябва да сочи към съществуваща фактура.")
             return
         regime = self.regime_combo.currentData()
-        if regime == "eu_b2b" and not self.buyer["buyer_vat"].text().strip():
+        if regime in ("eu_b2b", "eu_b2b_service") and not self.buyer["buyer_vat"].text().strip():
             QMessageBox.warning(self, "Липсва ДДС №",
                                 "Вътреобщностната доставка изисква ДДС № на купувача.")
             return
