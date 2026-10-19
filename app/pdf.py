@@ -582,18 +582,20 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
             f'<td {td} align="right">{fmt_money(line["unit_price"])}</td>'
             f'<td {td} align="right">{fmt_money(amount)}</td></tr>'
         )
-    # стойност -> ДДС -> общо, като последни редове на таблицата
     rows_html += (
-        f'<tr><td {td} colspan="4" align="right">Total value</td>'
-        f'<td {td} align="right">{fmt_qty(total_qty)}</td><td {td}></td><td {td}></td>'
-        f'<td {td} align="right">{fmt_money(totals["base"])}</td></tr>'
-        f'<tr><td {td} colspan="7" align="right">VAT {fmt_qty(inv["vat_rate"] or 0)}%</td>'
-        f'<td {td} align="right">{fmt_money(totals["vat"])}</td></tr>'
-        f'<tr><td {td} colspan="7" align="right"><b>Total</b></td>'
-        f'<td {td} align="right"><b>{fmt_money(totals["total"])} {currency}</b></td></tr>'
+        f'<tr><td {td} colspan="4" align="right"><b>Total</b></td>'
+        f'<td {td} align="right"><b>{fmt_qty(total_qty)}</b></td><td {td}></td><td {td}></td>'
+        f'<td {td} align="right"><b>{fmt_money(totals["base"])}</b></td></tr>'
     )
     items = (f'<table width="100%" cellspacing="0" cellpadding="4" '
              f'style="border-collapse:collapse;">{rows_html}</table>')
+    # стойност -> ДДС -> общо под таблицата вдясно, както във фактурата
+    sums = [("Total value", fmt_money(totals["base"])),
+            (f'VAT {fmt_qty(inv["vat_rate"] or 0)}%', fmt_money(totals["vat"])),
+            ("<b>Total amount</b>", f'<b>{fmt_money(totals["total"])} {currency}</b>')]
+    items += ('<br><table cellspacing="0" cellpadding="3" align="right">' + "".join(
+        f'<tr><td align="right">{k}:</td><td align="right" width="120">{v}</td></tr>'
+        for k, v in sums) + '</table><br clear="all">')
 
     extra = (f'<p><b>Total value in words:</b> '
               f'{amount_in_words(totals["total"], currency, "en")}</p>')
@@ -606,20 +608,24 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
 
     signer = cfg["issued_by_en"] or cfg["issued_by"]
     signature = _signature(cfg)
-    # подписът/печатът е на собствен ред вдясно, над "Signature / stamp";
-    # без картинка - празни редове за подпис на ръка
-    signature_row = (f'<tr><td colspan="3" align="right">{signature}</td></tr>' if signature else "")
+    # подписът/печатът е вдясно от декларацията и подписите, долният му край
+    # е на реда на "Signature / stamp"; без картинка - празни редове за подпис
     declaration = (
         # плътно след данните отгоре, а под текста - място за подпис и печат
         '<p style="margin-top:4px;">I hereby certify that the information '
         "on this invoice is true and correct and that the contents of this shipment are as "
         f'stated above.{"" if signature else "<br><br><br>"}</p>'
-        f'<table width="100%" cellspacing="0" cellpadding="3">{signature_row}<tr>'
+        f'<table width="100%" cellspacing="0" cellpadding="3"><tr>'
         f'<td valign="bottom">Name: <b>{_e(signer)}</b></td>'
         f'<td valign="bottom">Place / date: <b>{_e(", ".join(x for x in (cfg["place_of_issue_en"] or cfg["city_en"] or cfg["city"], fmt_date(inv["issue_date"])) if x))}</b></td>'
         f'<td align="right" valign="bottom">Signature / stamp{"" if signature else ": ..............................."}</td>'
         "</tr></table>"
     )
+    if signature:
+        declaration = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+                       f'<td width="80%" valign="bottom">{extra}{declaration}</td>'
+                       f'<td width="20%" align="right" valign="bottom">{signature}</td></tr></table>')
+        extra = ""  # вече е в колоната до печата
     head = (
         '<table width="100%" cellspacing="0" cellpadding="0"><tr>'
         f'<td valign="top">{_logo(cfg)}</td>'
