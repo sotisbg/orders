@@ -48,14 +48,8 @@ jobs:
             "/DMyAppVersion=${{ steps.version.outputs.version }}" `
             packaging\installer.iss
 
-      - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
-        # Пълна квота за artifacts не бива да спира издаването на Release.
-        continue-on-error: true
-        with:
-          name: AstroReflectOrders-Setup-${{ steps.version.outputs.version }}
-          path: dist_installer\*.exe
-          retention-days: 14
+      # Инсталаторът НЕ се качва като artifact: ~50 MB на билд пълнеха
+      # квотата от 500 MB за private repo. Инсталаторът се взима от Release.
 
       - name: Create GitHub Release
         if: github.ref_type == 'tag'
