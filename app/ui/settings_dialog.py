@@ -347,6 +347,15 @@ class SettingsDialog(QDialog):
             lambda p: _show_preview(self.signature_preview, p, self.cfg.get("signature_data", "")))
         _show_preview(self.signature_preview, signature.text(), self.cfg.get("signature_data", ""))
         form.addRow("", self.signature_preview)
+        signature_copy = self._edit("signature_copy_path")
+        signature_copy.setPlaceholderText("само подписът, без печата - слага се на КОПИЯТА; празно = като оригинала")
+        form.addRow("Подпис за копията:", _path_row(signature_copy, self._pick_signature_copy))
+        self.signature_copy_preview = QLabel()
+        signature_copy.textChanged.connect(
+            lambda p: _show_preview(self.signature_copy_preview, p, self.cfg.get("signature_copy_data", "")))
+        _show_preview(self.signature_copy_preview, signature_copy.text(),
+                      self.cfg.get("signature_copy_data", ""))
+        form.addRow("", self.signature_copy_preview)
         self.signature_height_spin = QSpinBox()
         self.signature_height_spin.setRange(10, 40)
         self.signature_height_spin.setSuffix(" мм")
@@ -379,6 +388,9 @@ class SettingsDialog(QDialog):
 
     def _pick_signature(self):
         self._pick_image("signature_path", "Подпис")
+
+    def _pick_signature_copy(self):
+        self._pick_image("signature_copy_path", "Подпис за копията")
 
     def _pick_logo(self):
         self._pick_image("logo_path", "Лого")
@@ -464,7 +476,7 @@ class SettingsDialog(QDialog):
         values["signature_on_invoices"] = "1" if self.signature_invoices_check.isChecked() else "0"
         # копие на логото и подписа в базата - базата е обща за няколко
         # компютъра, а файлът може да го няма (или да е на друго място)
-        for key in ("logo", "signature"):
+        for key in ("logo", "signature", "signature_copy"):
             path = values[key + "_path"]
             if not path:
                 values[key + "_data"] = ""

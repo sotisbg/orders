@@ -13,6 +13,7 @@ COMPANY_DEFAULTS = {
     "place_of_issue": "", "place_of_issue_en": "",
     "logo_path": "",
     "signature_path": "",
+    "signature_copy_path": "",
     "signature_on_invoices": "1",
     "signature_height_mm": "30",
     "next_invoice_number": "1",

@@ -76,7 +76,7 @@ def backfill_settings_images() -> None:
     още няма (или е остаряло), го записва - за другите компютри."""
     cfg = models.get_settings()
     values = {}
-    for key in ("logo", "signature"):
+    for key in ("logo", "signature", "signature_copy"):
         path = (cfg.get(key + "_path") or "").strip()
         if not path:
             continue
@@ -230,15 +230,20 @@ def _page_break(html_parts):
     return '<p style="page-break-before: always; margin:0;"></p>'.join(html_parts)
 
 
-def _signature(cfg, enabled: bool = True) -> str:
-    """Подпис-картинка от Настройки (или празно, ако няма/не е включен)."""
+def _signature(cfg, enabled: bool = True, copy: bool = False) -> str:
+    """Подпис-картинка от Настройки (или празно, ако няма/не е включен).
+    copy - за екземпляр КОПИЕ: само подписът без печата, ако е зададен
+    (картинката е със същия размер като подписа с печат - пада на същото място)."""
     if not enabled:
         return ""
     try:
         height_mm = float(cfg.get("signature_height_mm") or SIGNATURE_HEIGHT_MM)
     except ValueError:
         height_mm = SIGNATURE_HEIGHT_MM
-    return _image_tag(settings_image(cfg, "signature"), "res-signature",
+    key = "signature"
+    if copy and not settings_image(cfg, "signature_copy").isNull():
+        key = "signature_copy"
+    return _image_tag(settings_image(cfg, key), "res-" + key.replace("_", "-"),
                       _mm_to_px(height_mm), _mm_to_px(SIGNATURE_MAX_WIDTH_MM))
 
 
@@ -324,7 +329,7 @@ def advance_terms(inv, total: float, currency: str, L: Lang) -> str:
         f"{fmt_money(rest)} {currency} is payable immediately before shipment.")
 
 
-def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
+def invoice_html(inv, lines, cfg: dict, copy_label: str = "", is_copy: bool = False) -> str:
     L = Lang(inv["language"])
     doc_type = inv["doc_type"]
     title_bg, title_en = DOC_TYPES[doc_type]
@@ -489,7 +494,7 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "") -> str:
                    "This proforma invoice is not a tax document. "
                    "The invoice will be issued upon payment.")
     issued_by = L.pick(cfg["issued_by"], cfg["issued_by_en"])
-    signature = _signature(cfg, cfg.get("signature_on_invoices") == "1")
+    signature = _signature(cfg, cfg.get("signature_on_invoices") == "1", copy=is_copy)
     # с печат подписите са в по-тясна колона вляво от него - по-къса линия
     dots = "." * (22 if signature else 31)
     left_w = 58 if signature else 50
@@ -532,7 +537,9 @@ def invoice_copies_html(inv, lines, cfg) -> str:
     labels = [L("ОРИГИНАЛ", "ORIGINAL")] + [L("КОПИЕ", "COPY")] * (copies - 1)
     if inv["status"] == "cancelled":
         labels = [f'<span style="color:#c62828;"><b>{L("АНУЛИРАНА", "CANCELLED")}</b></span>']
-    return _page_break([invoice_html(inv, lines, cfg, label) for label in labels])
+    # оригиналът е с печат и подпис, копията - само с подпис
+    return _page_break([invoice_html(inv, lines, cfg, label, is_copy=i > 0)
+                        for i, label in enumerate(labels)])
 
 
 # ---------- Commercial Invoice ----------
