@@ -287,9 +287,10 @@ def contact_html(text) -> str:
 
 
 def _party_block(title: str, rows) -> str:
+    # всички редове се показват (и празните), за да са еднакви при двете страни
     body = "".join(
-        f'<tr><td style="color:#555;" width="30%">{label}</td><td><b>{value}</b></td></tr>'
-        for label, value in rows if value
+        f'<tr><td style="color:#555;" width="30%">{label}</td><td><b>{value or "&nbsp;"}</b></td></tr>'
+        for label, value in rows
     )
     return (f'<table width="100%" cellspacing="0" cellpadding="3" '
             f'style="border:1px solid {BORDER};">'
@@ -376,7 +377,7 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "", is_copy: bool = Fa
         (L("ЕИК / ID №", "Company ID"), _e(inv["buyer_eik"])),
         (L("ДДС №", "VAT No"), _e(inv["buyer_vat"])),
         (L("МОЛ", "Represented by"), _e(inv["buyer_mol"])),
-        (L("Контакт", "Contact"), contact_html(inv["buyer_contact"])),
+        (L("Тел. / e-mail", "Phone / e-mail"), contact_html(inv["buyer_contact"])),
     ])
     seller = _party_block(L("ДОСТАВЧИК", "SUPPLIER"), [
         (L("Име", "Name"), seller_name),
@@ -555,6 +556,7 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
         ("Address", _e(", ".join(x for x in (
             cfg["address_en"] or cfg["address"], cfg["city_en"] or cfg["city"],
             cfg["country_en"] or "Bulgaria") if x))),
+        ("Company ID", _e(cfg["eik"])),
         ("VAT No", _e(cfg["vat_number"])),
         ("EORI No", _e(cfg["eori"])),
         ("Contact person", _e(cfg["mol_en"] or cfg["mol"])),
@@ -564,9 +566,11 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
     consignee = _party_block("CONSIGNEE / BUYER", [
         ("Name", _e(inv["buyer_name"])),
         ("Address", _e(consignee_addr)),
-        ("VAT / Tax ID", _e(inv["buyer_vat"] or inv["buyer_eik"])),
+        ("Company ID", _e(inv["buyer_eik"])),
+        ("VAT No", _e(inv["buyer_vat"])),
+        ("EORI No", ""),
         ("Contact person", _e(inv["buyer_mol"])),
-        ("Contact", contact_html(inv["buyer_contact"])),
+        ("Phone / e-mail", contact_html(inv["buyer_contact"])),
     ])
     if inv["ship_to"]:
         consignee += "<br>" + _party_block("BILL TO", [
