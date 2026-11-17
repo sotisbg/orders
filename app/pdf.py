@@ -845,11 +845,6 @@ def order_confirmation_html(data: dict, cfg: dict) -> str:
         advance = advance_terms({"doc_type": "proforma", "advance_percent": data["advance_percent"]},
                                 total, currency, L)
         info.append((L("Условия на плащане", "Payment terms"), advance))
-    if total and cfg["iban"]:
-        bank = L.pick(cfg["bank"], cfg["bank_en"], " / ")
-        info.append(("IBAN", f'<b>{_e(cfg["iban"])}</b>'
-                     + (f' &nbsp; BIC: <b>{_e(cfg["bic"])}</b>' if cfg["bic"] else "")
-                     + (f"<br>{bank}" if bank else "")))
     if data["notes"]:
         info.append((L("Забележка", "Notes"), _e(data["notes"])))
     info_html = ('<table cellspacing="0" cellpadding="2" width="100%">' + "".join(
