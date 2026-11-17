@@ -23,6 +23,12 @@ PAID_COLOR = QColor("#def0df")
 PARTIAL_COLOR = QColor("#fff8e1")
 
 
+def _doc_label(doc_type: str) -> str:
+    if doc_type == models.CONFIRMATION_TYPE:
+        return models.CONFIRMATION_LABEL
+    return DOC_TYPES[doc_type][0]
+
+
 class PaymentDialog(QDialog):
     """Плащания по документ: списък + добавяне на ново плащане."""
 
@@ -161,6 +167,7 @@ class InvoicesTab(QWidget):
         self.type_filter.addItem("Всички документи", None)
         for code, (bg, _en) in DOC_TYPES.items():
             self.type_filter.addItem(bg, code)
+        self.type_filter.addItem(models.CONFIRMATION_LABEL, models.CONFIRMATION_TYPE)
         self.type_filter.currentIndexChanged.connect(self.refresh)
         self.unpaid_check = QCheckBox("Само неплатени")
         self.unpaid_check.toggled.connect(self.refresh)
@@ -233,7 +240,7 @@ class InvoicesTab(QWidget):
                 f"Аванс фактуриран ({advance_no.lstrip('0')})" if advance_no else "") or (
                 "Платена" if payable and remaining <= 0.005 else
                 ("Частично" if payable and e["paid"] > 0 else ("Неплатена" if payable else "")))
-            kind = DOC_TYPES[inv["doc_type"]][0]
+            kind = _doc_label(inv["doc_type"])
             if inv["invoice_kind"] == "advance":
                 kind += " (аванс)"
             values = [kind, inv["number"], pdf.fmt_date(inv["issue_date"]),
@@ -296,6 +303,13 @@ class InvoicesTab(QWidget):
         if invoice_id is None:
             return
         inv, _lines = models.get_invoice(invoice_id)
+        if inv["doc_type"] == models.CONFIRMATION_TYPE:
+            from app.ui.confirmation_dialog import ConfirmationDialog
+            dlg = ConfirmationDialog(self, inv["order_id"])
+            if dlg.exec():
+                pdf.open_file(dlg.pdf_path)
+                self.refresh()
+            return
         if inv["status"] == "cancelled":
             QMessageBox.information(self, "Анулиран", "Документът е анулиран - само преглед/PDF.")
         if InvoiceDialog(self, invoice_id=invoice_id).exec():
@@ -306,7 +320,12 @@ class InvoicesTab(QWidget):
         if invoice_id is None:
             return
         try:
-            path = pdf.save_invoice_pdf(invoice_id, kind)
+            inv, _lines = models.get_invoice(invoice_id)
+            if inv["doc_type"] == models.CONFIRMATION_TYPE:
+                saved = models.get_order_confirmation(inv["order_id"])
+                path = pdf.save_order_confirmation_pdf(saved[1])
+            else:
+                path = pdf.save_invoice_pdf(invoice_id, kind)
         except Exception as e:
             QMessageBox.critical(self, "Грешка при PDF", str(e))
             return
@@ -320,6 +339,9 @@ class InvoicesTab(QWidget):
         if invoice_id is None:
             return
         inv, lines = models.get_invoice(invoice_id)
+        if inv["doc_type"] == models.CONFIRMATION_TYPE:
+            QMessageBox.information(self, "Плащания", "Потвърждението не е платежен документ.")
+            return
         total = models.invoice_totals(inv, lines)["total"]
         dlg = PaymentDialog(self, invoice_id, total, inv["currency"] or "EUR")
         dlg.exec()
@@ -396,6 +418,9 @@ class InvoicesTab(QWidget):
         if invoice_id is None:
             return
         inv, _l = models.get_invoice(invoice_id)
+        if inv["doc_type"] == models.CONFIRMATION_TYPE:
+            QMessageBox.information(self, "Копиране", "Потвърждението се редактира с „Редактирай“.")
+            return
         doc_type = inv["doc_type"] if inv["doc_type"] not in ("credit_note", "debit_note") else "invoice"
         dlg = InvoiceDialog(self, doc_type=doc_type, source_id=invoice_id)
         dlg.related_id = None
@@ -415,7 +440,7 @@ class InvoicesTab(QWidget):
             return
         if QMessageBox.question(
             self, "Анулиране",
-            f"Да анулирам ли {DOC_TYPES[inv['doc_type']][0].lower()} № {inv['number']}?\n\n"
+            f"Да анулирам ли {_doc_label(inv['doc_type']).lower()} № {inv['number']}?\n\n"
             "Номерът остава зает, а документът се маркира като анулиран (не се трие). "
             "Ако фактурата вече е предадена на клиента и е включена в дневника по ДДС, "
             "корекция се прави с кредитно известие, не с анулиране.",
@@ -439,7 +464,7 @@ class InvoicesTab(QWidget):
                 return
         if QMessageBox.question(
             self, "Изтриване",
-            f"Да изтрия ли окончателно {DOC_TYPES[inv['doc_type']][0].lower()} № {inv['number']}?",
+            f"Да изтрия ли окончателно {_doc_label(inv['doc_type']).lower()} № {inv['number']}?",
         ) == QMessageBox.Yes:
             models.delete_invoice(invoice_id)
             self.refresh()

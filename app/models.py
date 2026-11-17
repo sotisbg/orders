@@ -450,7 +450,7 @@ INVOICE_FIELDS = (
     "buyer_eik", "buyer_mol", "buyer_contact", "ship_to",
     "incoterms", "incoterms_place", "transport", "tracking", "packages",
     "gross_kg", "net_kg", "dimensions", "export_reason", "origin_declaration",
-    "notes", "status", "advance_percent", "invoice_kind",
+    "notes", "status", "advance_percent", "invoice_kind", "data_json",
 )
 LINE_FIELDS = ("description", "description_en", "hs_code", "origin", "qty",
                "unit", "unit_price", "mirror_id")
@@ -797,3 +797,52 @@ def order_prices(order_id: int):
 
 def is_advance_kind(inv) -> bool:
     return "invoice_kind" in inv.keys() and (inv["invoice_kind"] or "") == "advance"
+
+
+# ---------- потвърждение на поръчка като документ ----------
+
+CONFIRMATION_TYPE = "order_confirmation"
+CONFIRMATION_LABEL = "Потвърждение на поръчка"
+
+
+def get_order_confirmation(order_id: int):
+    """(id на документа, данни) на записаното потвърждение за поръчката или None."""
+    conn = db.connect()
+    try:
+        row = conn.execute(
+            "SELECT id, data_json FROM invoices WHERE doc_type=? AND order_id=? "
+            "ORDER BY id DESC LIMIT 1", (CONFIRMATION_TYPE, order_id)).fetchone()
+    finally:
+        conn.close()
+    if not row or not row["data_json"]:
+        return None
+    try:
+        return row["id"], json.loads(row["data_json"])
+    except ValueError:
+        return None
+
+
+def save_order_confirmation(order_id: int, data: dict) -> int:
+    """Записва потвърждението като документ във "Фактури" (по едно на поръчка -
+    повторният запис го обновява)."""
+    order, _mirrors = get_order(order_id)
+    client = get_client(order["client_id"])
+    try:
+        d, m, y = data["confirm_date"].split(".")
+        issue = f"{int(y):04d}-{int(m):02d}-{int(d):02d}"
+    except (ValueError, KeyError):
+        issue = datetime.now().date().isoformat()
+    existing = get_order_confirmation(order_id)
+    fields = {
+        "doc_type": CONFIRMATION_TYPE, "number": data["order_number"], "order_id": order_id,
+        "client_id": order["client_id"], "issue_date": issue, "language": data["lang"],
+        "currency": data["currency"], "exchange_rate": 1, "vat_regime": data["vat_regime"],
+        "vat_rate": data["vat_rate"], "buyer_name": data["buyer_name"],
+        "buyer_address": data["buyer_address"], "buyer_country": client["country"] or "",
+        "buyer_vat": data["buyer_vat"], "buyer_eik": data["buyer_eik"],
+        "buyer_mol": data["buyer_mol"], "buyer_contact": data["buyer_contact"],
+        "notes": data["notes"], "advance_percent": data["advance_percent"] or None,
+        "data_json": json.dumps(data, ensure_ascii=False),
+    }
+    lines = [{**l, "unit": "бр."} for l in data["lines"]]
+    return save_invoice(existing[0] if existing else None, fields, lines)

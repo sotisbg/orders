@@ -142,6 +142,9 @@ def render_pdf(html: str, path: str, landscape: bool = False) -> str:
     dpi = screen.logicalDotsPerInchX() if screen else 96
     doc.setPageSize(QSizeF(printer.pageRect(QPrinter.Point).size()) * (dpi / 72))
     doc.print_(printer)
+    if not os.path.isfile(path):
+        # QPrinter не дава грешка, ако не може да запише файла
+        raise OSError(f"PDF не беше записан: {path}")
     return path
 
 
@@ -174,7 +177,9 @@ def fmt_date(iso: str) -> str:
 
 
 def safe_filename(text: str) -> str:
-    return re.sub(r'[\\/:*?"<>|]+', "_", text or "").strip() or "document"
+    # нови редове/табулации (напр. име на клиент на два реда) правят пътя невалиден
+    text = re.sub(r"\s+", " ", text or "")
+    return re.sub(r'[\\/:*?"<>|]+', "_", text).strip(" ._") or "document"
 
 
 def _e(text) -> str:
@@ -736,7 +741,7 @@ def order_confirmation_data(order_id: int, lang: str = "") -> dict:
         "order_date": fmt_date(order["order_date"]),
         "confirm_date": date.today().strftime("%d.%m.%Y"),
         "deadline": fmt_date(order["deadline_date"]),
-        "buyer_name": client["name"] or "",
+        "buyer_name": " ".join((client["name"] or "").split()),
         "buyer_address": address,
         "buyer_eik": client["eik"] or "",
         "buyer_vat": client["vat_number"] or "",

@@ -185,6 +185,9 @@ def _migrate(conn) -> None:
     if "invoices" in tables and "advance_percent" not in _column_names(conn, "invoices"):
         # процент авансово плащане по проформа (0/NULL = без аванс)
         conn.execute("ALTER TABLE invoices ADD COLUMN advance_percent REAL")
+    if "invoices" in tables and "data_json" not in _column_names(conn, "invoices"):
+        # пълните данни на потвърждение на поръчка (за повторно отваряне/редакция)
+        conn.execute("ALTER TABLE invoices ADD COLUMN data_json TEXT")
     if "invoices" in tables and "invoice_kind" not in _column_names(conn, "invoices"):
         # '' = обикновена фактура, 'advance' = авансова фактура
         conn.execute("ALTER TABLE invoices ADD COLUMN invoice_kind TEXT")

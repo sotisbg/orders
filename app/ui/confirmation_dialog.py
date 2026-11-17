@@ -24,7 +24,8 @@ class ConfirmationDialog(QDialog):
     def __init__(self, parent, order_id: int):
         super().__init__(parent)
         self.setWindowTitle("Потвърждение на поръчка")
-        self.data = pdf.order_confirmation_data(order_id)
+        saved = models.get_order_confirmation(order_id)
+        self.data = saved[1] if saved else pdf.order_confirmation_data(order_id)
         self.pdf_path = ""
         d = self.data
         self._loading = True
@@ -241,5 +242,6 @@ class ConfirmationDialog(QDialog):
         models.save_order_prices(d["order_id"], models.prices_from_lines(
             {"currency": d["currency"], "vat_regime": d["vat_regime"], "vat_rate": d["vat_rate"],
              "advance_percent": d["advance_percent"]}, d["lines"]))
+        models.save_order_confirmation(d["order_id"], d)
         self.pdf_path = pdf.save_order_confirmation_pdf(d)
         self.accept()
