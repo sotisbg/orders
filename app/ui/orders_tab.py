@@ -131,6 +131,9 @@ class OrdersTab(QWidget):
         invoice_btn = QPushButton("Фактура…")
         invoice_btn.setToolTip("Фактура за избраната поръчка")
         invoice_btn.clicked.connect(lambda: self.issue_document("invoice"))
+        confirm_btn = QPushButton("Потвърждение…")
+        confirm_btn.setToolTip("Потвърждение на поръчката (Order confirmation) в PDF за избраната поръчка")
+        confirm_btn.clicked.connect(self.order_confirmation)
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Търсене по клиент…")
         self.search_edit.textChanged.connect(self.refresh)
@@ -139,6 +142,7 @@ class OrdersTab(QWidget):
         toolbar.addWidget(del_btn)
         toolbar.addWidget(proforma_btn)
         toolbar.addWidget(invoice_btn)
+        toolbar.addWidget(confirm_btn)
         toolbar.addStretch()
         toolbar.addWidget(self.search_edit)
         layout.addLayout(toolbar)
@@ -377,6 +381,30 @@ class OrdersTab(QWidget):
         from app.ui.invoice_dialog import InvoiceDialog
         if InvoiceDialog(self, doc_type=doc_type, order_id=order_id).exec():
             self.refresh()
+
+    def order_confirmation(self):
+        order_id = self._selected_order_id()
+        if order_id is None:
+            QMessageBox.information(self, "Потвърждение", "Изберете поръчка от списъка.")
+            return
+        from PySide6.QtWidgets import QInputDialog
+        from app import pdf
+        from app.company import LANGUAGES, suggest_language
+        order, _mirrors = models.get_order(order_id)
+        client = models.get_client(order["client_id"])
+        keys = list(LANGUAGES)
+        labels = [LANGUAGES[k] for k in keys]
+        current = keys.index(suggest_language(client["country"]))
+        label, ok = QInputDialog.getItem(self, "Потвърждение на поръчка", "Език на документа:",
+                                         labels, current, False)
+        if not ok:
+            return
+        try:
+            path = pdf.save_order_confirmation_pdf(order_id, keys[labels.index(label)])
+        except OSError as e:
+            QMessageBox.warning(self, "Потвърждение", f"PDF не можа да се запише:\n{e}")
+            return
+        pdf.open_file(path)
 
     def delete_selected(self):
         order_id = self._selected_order_id()

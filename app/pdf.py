@@ -16,9 +16,13 @@ from PySide6.QtGui import (
 from PySide6.QtPrintSupport import QPrinter
 
 from app import models, settings
-from app.invoice_lines import RETURNED_PREFIX_EN, full_description
+from app.invoice_lines import (
+    REFIGURE_PREFIX_BG, REFIGURE_PREFIX_EN, RETURNED_PREFIX_EN, full_description,
+    mirror_line,
+)
 from app.company import (
     DOC_TYPES, EXPORT_REASONS, PAYMENT_METHODS, VAT_REGIMES, amount_in_words,
+    suggest_language,
 )
 from app.statuses import STATUS_LABELS
 
@@ -689,7 +693,166 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
     return f"{head}<br>{parties}<br>{det_html}<br>{items}{extra}{declaration}"
 
 
+# ---------- потвърждение на поръчка (Order confirmation) ----------
+
+def _order_pricing(order_id: int, mirrors):
+    """Цените за потвърждението се вземат от най-новата неанулирана проформа/
+    фактура към поръчката (в самата поръчка няма цени). Връща None, ако няма
+    такъв документ, иначе (inv, редове, суми)."""
+    for entry in models.list_invoices(doc_types=["proforma", "invoice"]):
+        inv = entry["invoice"]
+        if inv["order_id"] != order_id or inv["status"] == "cancelled":
+            continue
+        _inv, lines = models.get_invoice(inv["id"])
+        lines = [l for l in lines if (l["unit_price"] or 0) >= 0]
+        if not lines:
+            continue
+        return inv, lines, models.invoice_totals(inv, lines)
+    return None
+
+
+def order_confirmation_html(order, mirrors, client, cfg: dict, lang: str = "bgen",
+                            pricing=None) -> str:
+    L = Lang(lang)
+    seller_name = L.pick(cfg["company_name"], cfg["company_name_en"])
+    head = (
+        '<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+        f'<td width="55%" valign="top">{_logo(cfg)}'
+        f'<div style="font-size:13pt;"><b>{seller_name}</b></div></td>'
+        '<td width="45%" align="right" valign="top">'
+        f'<div style="font-size:14pt; color:#1f3b5a;"><b>'
+        f'{L("ПОТВЪРЖДЕНИЕ НА ПОРЪЧКА", "ORDER CONFIRMATION").upper()}</b></div>'
+        f'<div style="font-size:12pt;">{L("Поръчка №", "Order No")} <b>{_e(order["order_number"])}</b></div>'
+        '</td></tr></table>'
+    )
+    currency = pricing[0]["currency"] or "EUR" if pricing else ""
+    dates = [(L("Дата на поръчката", "Order date"), fmt_date(order["order_date"])),
+             (L("Дата на потвърждение", "Confirmation date"), fmt_date(date.today().isoformat()))]
+    if order["deadline_date"]:
+        dates.append((L("Срок за изпълнение", "Estimated completion"),
+                      fmt_date(order["deadline_date"])))
+    dates_html = '<table cellspacing="0" cellpadding="2">' + "".join(
+        f'<tr><td style="color:#555;">{k}:</td><td><b>{v}</b></td></tr>' for k, v in dates
+    ) + "</table>"
+
+    addr = ", ".join(x for x in (client["address"], client["city"], client["postcode"],
+                                 client["country"]) if x)
+    contact = " / ".join(x for x in (client["email"], client["phone"]) if x)
+    buyer = _party_block(L("КЛИЕНТ", "CUSTOMER"), [
+        (L("Име", "Name"), _e(client["name"])),
+        (L("Адрес", "Address"), _e(addr)),
+        (L("Тел. / e-mail", "Phone / e-mail"), contact_html(contact)),
+    ])
+    seller = _party_block(L("ДОСТАВЧИК", "SUPPLIER"), [
+        (L("Име", "Name"), seller_name),
+        (L("Адрес", "Address"), L.pick(
+            _e(", ".join(x for x in (cfg["address"], cfg["city"], cfg["country"]) if x)),
+            _e(", ".join(x for x in (cfg["address_en"] or cfg["address"],
+                                     cfg["city_en"] or cfg["city"],
+                                     cfg["country_en"] or cfg["country"]) if x)))),
+        (L("Тел. / e-mail", "Phone / e-mail"), contact_html(" / ".join(
+            x for x in (cfg["phone"], cfg["email"]) if x))),
+    ])
+    parties = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+               f'<td width="49%" valign="top">{buyer}</td><td width="2%"></td>'
+               f'<td width="49%" valign="top">{seller}</td></tr></table>')
+
+    # огледалата (отказаните не се включват)
+    active = [m for m in mirrors if m["status"] != "cancelled"]
+    th = f'bgcolor="{SHADE}" style="border:1px solid {BORDER};"'
+    td = f'style="border:1px solid {BORDER};"'
+    # с ценови документ (проформа/фактура) таблицата е от неговите редове -
+    # това е, което е договорено с клиента; иначе - от огледалата в поръчката
+    show_prices = bool(pricing)
+    refigure = order["order_type"] == "refigure"
+    rows = (f'<tr><th {th} width="5%">№</th>'
+            f'<th {th} align="left">{L.pick("Описание", "Description")}</th>'
+            f'<th {th} width="8%">{L("К-во", "Qty")}</th>')
+    if show_prices:
+        rows += (f'<th {th} width="14%">{L("Ед. цена", "Unit price")}</th>'
+                 f'<th {th} width="14%">{L("Стойност", "Amount")}</th>')
+    rows += "</tr>"
+    if pricing:
+        entries = [(L.pick(_e(l["description"]), _e(l["description_en"])), fmt_qty(l["qty"]), l)
+                   for l in pricing[1]]
+    else:
+        entries = []
+        for m in active:
+            if refigure:
+                size = f" Ø{m['diameter_mm']:g}" if m["diameter_mm"] else ""
+                line = {"description": f"{REFIGURE_PREFIX_BG}{size} мм",
+                        "description_en": f"{REFIGURE_PREFIX_EN}{size} mm"}
+            else:
+                line = mirror_line(m, cfg, customs=False)
+            entries.append((L.pick(_e(line["description"]), _e(line["description_en"])), "1", None))
+    for i, (desc, qty, pl) in enumerate(entries, start=1):
+        row = (f'<tr><td {td} align="center">{i}</td>'
+               f'<td {td}>{desc}</td><td {td} align="center">{qty}</td>')
+        if show_prices:
+            row += (f'<td {td} align="right">{fmt_money(pl["unit_price"])}</td>'
+                    f'<td {td} align="right">{fmt_money((pl["qty"] or 0) * (pl["unit_price"] or 0))}</td>')
+        rows += row + "</tr>"
+    items = (f'<table width="100%" cellspacing="0" cellpadding="4" '
+             f'style="border-collapse:collapse;">{rows}</table>')
+
+    sums_html = ""
+    info = []
+    if show_prices:
+        inv, _by, totals = pricing
+        rate = inv["vat_rate"] or 0
+        sums = [(L("Данъчна основа", "Tax base"), fmt_money(totals["base"])),
+                (L(f"ДДС {fmt_qty(rate)}%", f"VAT {fmt_qty(rate)}%"), fmt_money(totals["vat"])),
+                (f'<b>{L("Обща сума", "Total amount")}</b>',
+                 f'<b>{fmt_money(totals["total"])} {currency}</b>')]
+        sums_html = '<br><table cellspacing="0" cellpadding="3" align="right">' + "".join(
+            f'<tr><td align="right">{k}:</td><td align="right" width="120">{v}</td></tr>'
+            for k, v in sums) + '</table><br clear="all">'
+        if rate == 0:
+            reason = vat_reason_text(inv, lang)
+            if reason:
+                info.append((L("Основание за неначисляване на ДДС", "VAT exemption"), reason))
+        advance = advance_terms(inv, totals["total"], currency, L)
+        if advance:
+            info.append((L("Условия на плащане", "Payment terms"), advance))
+        if cfg["iban"]:
+            bank = L.pick(cfg["bank"], cfg["bank_en"], " / ")
+            info.append(("IBAN", f'<b>{_e(cfg["iban"])}</b>'
+                         + (f' &nbsp; BIC: <b>{_e(cfg["bic"])}</b>' if cfg["bic"] else "")
+                         + (f"<br>{bank}" if bank else "")))
+    if order["notes"]:
+        info.append((L("Забележка", "Notes"), _e(order["notes"])))
+    info_html = ('<table cellspacing="0" cellpadding="2" width="100%">' + "".join(
+        f'<tr><td valign="top" style="color:#555;" width="30%">{k}:</td><td>{v}</td></tr>'
+        for k, v in info) + "</table>") if info else ""
+
+    thanks = L.pick("Благодарим Ви за поръчката! С настоящото потвърждаваме приемането ѝ.",
+                    "Thank you for your order! We hereby confirm that it has been accepted.")
+    signature = _signature(cfg)
+    issued_by = L.pick(cfg["issued_by"], cfg["issued_by_en"])
+    sign_html = (
+        '<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+        f'<td width="80%" valign="bottom">{L("Съставил", "Issued by")}: '
+        f'<b>{issued_by}</b> {"" if signature else "..............................."}</td>'
+        f'<td width="20%" align="right" valign="bottom">{signature}</td></tr></table>')
+    return (f"{head}<br>{dates_html}<br>{parties}<br>"
+            f'<p style="margin-top:6px;">{thanks}</p>{items}{sums_html}'
+            f"<br>{info_html}<br>{sign_html}")
+
+
 # ---------- запис на документ ----------
+
+def save_order_confirmation_pdf(order_id: int, lang: str = "", path: str = "") -> str:
+    order, mirrors = models.get_order(order_id)
+    cfg = models.get_settings()
+    client = models.get_client(order["client_id"])
+    lang = lang or suggest_language(client["country"])
+    html = order_confirmation_html(order, mirrors, client, cfg, lang,
+                                   _order_pricing(order_id, mirrors))
+    if not path:
+        name = safe_filename(f'OrderConfirmation_{order["order_number"]}_{client["name"]}') + ".pdf"
+        path = os.path.join(settings.pdf_dir(), name)
+    return render_pdf(html, path)
+
 
 def save_invoice_pdf(invoice_id: int, kind: str = "invoice", path: str = "") -> str:
     inv, lines = models.get_invoice(invoice_id)
