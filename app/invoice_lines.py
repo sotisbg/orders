@@ -168,3 +168,45 @@ def full_description(line, mirrors, cfg) -> tuple:
     mat_bg, mat_en = material_text(mirror["material"] if mirror else "")
     return (_insert_customs_part(bg, MIRROR_PREFIX_BG, f"{mat_bg}, оптически обработено, немонтирано"),
             _insert_customs_part(en, MIRROR_PREFIX_EN, f"{mat_en}, optically worked, unmounted"))
+
+
+def price_key(text: str) -> str:
+    """Ключ за съпоставяне на ред с цена: описанието без митническата част."""
+    return " ".join(strip_customs_part(text or "").split()).lower()
+
+
+def apply_prices(lines: list, prices, extras: bool = True) -> list:
+    """Слага цените от поръчката (потвърждение/проформа/фактура) на редовете,
+    направени от огледалата: първо по еднакво описание, после - останалите
+    редове-огледала по ред. extras - добавя и другите ценови редове
+    (транспорт и т.н.), които ги няма сред огледалата; нулевите се пропускат."""
+    if not prices or not prices.get("lines"):
+        return lines
+    quote = list(prices["lines"])
+    used = set()
+    unmatched = []
+    for line in lines:
+        key = price_key(line["description"])
+        for i, q in enumerate(quote):
+            if i not in used and price_key(q["description"]) == key:
+                line["unit_price"] = q["unit_price"]
+                used.add(i)
+                break
+        else:
+            unmatched.append(line)
+    prefixes = (MIRROR_PREFIX_BG, REFIGURE_PREFIX_BG)
+    for line in unmatched:
+        for i, q in enumerate(quote):
+            if i not in used and (q["description"] or "").startswith(prefixes):
+                line["unit_price"] = q["unit_price"]
+                used.add(i)
+                break
+    result = list(lines)
+    if extras:
+        for i, q in enumerate(quote):
+            if i not in used and (q["unit_price"] or 0) > 0:
+                result.append({"description": q["description"],
+                               "description_en": q["description_en"], "unit": "услуга",
+                               "qty": q["qty"] or 1, "unit_price": q["unit_price"],
+                               "hs_code": "", "origin": ""})
+    return result

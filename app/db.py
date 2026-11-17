@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS orders (
     payment_status TEXT,
     notes TEXT,
     created_at TEXT,
-    order_type TEXT
+    order_type TEXT,
+    prices_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS mirrors (
@@ -194,6 +195,10 @@ def _migrate(conn) -> None:
     if "orders" in tables and "order_type" not in _column_names(conn, "orders"):
         # 'sale' = изработка на ново огледало, 'refigure' = рефигуриране на огледало на клиента
         conn.execute("ALTER TABLE orders ADD COLUMN order_type TEXT")
+
+    if "orders" in tables and "prices_json" not in _column_names(conn, "orders"):
+        # цените на поръчката (JSON) - общи за потвърждението, проформата и фактурата
+        conn.execute("ALTER TABLE orders ADD COLUMN prices_json TEXT")
 
     if "mirrors" in tables:
         cols = _column_names(conn, "mirrors")

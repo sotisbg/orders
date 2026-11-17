@@ -1,5 +1,6 @@
 """CRUD достъп до данните. Всяка функция отваря и затваря собствена връзка,
 което е достатъчно бързо за еднопотребителско локално приложение."""
+import json
 import re
 from datetime import datetime
 from typing import Optional
@@ -734,3 +735,65 @@ def list_orders_in_period(date_from: str, date_to: str, by: str = "order_date"):
         o for o in list_orders()
         if o["order"][column] and date_from <= o["order"][column][:10] <= date_to
     ]
+
+
+# ---------- цени на поръчката (общи за потвърждение, проформа, фактура) ----------
+
+def prices_from_lines(fields, lines) -> dict:
+    """Ценови редове (без приспаднат аванс) + валута и ДДС от данните на документ."""
+    from app.invoice_lines import strip_customs_part
+    keep = []
+    for l in lines:
+        if (l["unit_price"] or 0) < 0 or not (l["description"] or l["description_en"]):
+            continue
+        keep.append({"description": strip_customs_part(l["description"] or ""),
+                     "description_en": strip_customs_part(l["description_en"] or ""),
+                     "qty": l["qty"] or 0, "unit_price": l["unit_price"] or 0})
+    return {"currency": fields["currency"] or "EUR", "vat_regime": fields["vat_regime"] or "",
+            "vat_rate": fields["vat_rate"] or 0,
+            "advance_percent": fields["advance_percent"] or 0, "lines": keep}
+
+
+def save_order_prices(order_id: int, prices: dict) -> None:
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE orders SET prices_json=? WHERE id=?",
+                     (json.dumps(prices, ensure_ascii=False), order_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def order_prices(order_id: int):
+    """Цените на поръчката: последно записаните (от потвърждение, проформа или
+    фактура), а за стари поръчки - от най-новата неанулирана проформа/фактура.
+    None, ако никъде няма цени."""
+    conn = db.connect()
+    try:
+        row = conn.execute("SELECT prices_json FROM orders WHERE id=?", (order_id,)).fetchone()
+    finally:
+        conn.close()
+    if row and row["prices_json"]:
+        try:
+            data = json.loads(row["prices_json"])
+            if data.get("lines"):
+                return data
+        except ValueError:
+            pass
+    for entry in list_invoices(doc_types=["proforma", "invoice"]):
+        inv = entry["invoice"]
+        if inv["order_id"] != order_id or inv["status"] == "cancelled" or is_advance_kind(inv):
+            continue
+        _inv, lines = get_invoice(inv["id"])
+        data = prices_from_lines(
+            {"currency": inv["currency"], "vat_regime": inv["vat_regime"],
+             "vat_rate": inv["vat_rate"],
+             "advance_percent": inv["advance_percent"] if inv["doc_type"] == "proforma" else 0},
+            lines)
+        if data["lines"]:
+            return data
+    return None
+
+
+def is_advance_kind(inv) -> bool:
+    return "invoice_kind" in inv.keys() and (inv["invoice_kind"] or "") == "advance"

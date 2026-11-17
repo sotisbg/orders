@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (
 )
 
 from app import models, pdf, settings
-from app.invoice_lines import mirror_lines, strip_customs_part
+from app.invoice_lines import apply_prices, mirror_lines, strip_customs_part
 from app.statuses import is_refigure
 from app.ui import hints
 from app.ui.widgets import TwoLineEdit, scrollable, size_to_screen
@@ -405,7 +405,10 @@ class InvoiceDialog(QDialog):
         client = models.get_client(order["client_id"])
         self.client_combo.setCurrentText(client["name"])
         self._fill_buyer_from_client(client)
-        for line in mirror_lines(mirrors, self.cfg, self._customs(), self.refigure):
+        # цените, въведени в потвърждението/друг документ към поръчката
+        lines = apply_prices(mirror_lines(mirrors, self.cfg, self._customs(), self.refigure),
+                             models.order_prices(order_id))
+        for line in lines:
             self.add_line(line)
         self.payment_combo.setCurrentIndex(self.payment_combo.findData("bank"))
         if self.type_combo.currentData() == "invoice":
@@ -640,7 +643,9 @@ class InvoiceDialog(QDialog):
             QMessageBox.information(self, "Няма поръчка", "Въведете валиден № на поръчка.")
             return
         order, mirrors = models.get_order(order_id)
-        for line in mirror_lines(mirrors, self.cfg, self._customs(), is_refigure(order["order_type"])):
+        for line in apply_prices(
+                mirror_lines(mirrors, self.cfg, self._customs(), is_refigure(order["order_type"])),
+                models.order_prices(order_id), extras=False):
             self.add_line(line)
 
     def _on_line_changed(self, item):
@@ -809,6 +814,10 @@ class InvoiceDialog(QDialog):
         }
         self.invoice_id = models.save_invoice(self.invoice_id, fields, lines)
         self._sync_order(doc_type, order_id, number)
+        if (order_id is not None and doc_type in ("invoice", "proforma")
+                and self.invoice_kind != "advance"):
+            # цените остават към поръчката - ползват се и в потвърждението
+            models.save_order_prices(order_id, models.prices_from_lines(fields, lines))
 
         if make_pdf:
             try:

@@ -387,24 +387,14 @@ class OrdersTab(QWidget):
         if order_id is None:
             QMessageBox.information(self, "Потвърждение", "Изберете поръчка от списъка.")
             return
-        from PySide6.QtWidgets import QInputDialog
         from app import pdf
-        from app.company import LANGUAGES, suggest_language
-        order, _mirrors = models.get_order(order_id)
-        client = models.get_client(order["client_id"])
-        keys = list(LANGUAGES)
-        labels = [LANGUAGES[k] for k in keys]
-        current = keys.index(suggest_language(client["country"]))
-        label, ok = QInputDialog.getItem(self, "Потвърждение на поръчка", "Език на документа:",
-                                         labels, current, False)
-        if not ok:
-            return
+        from app.ui.confirmation_dialog import ConfirmationDialog
+        dlg = ConfirmationDialog(self, order_id)
         try:
-            path = pdf.save_order_confirmation_pdf(order_id, keys[labels.index(label)])
+            if dlg.exec():
+                pdf.open_file(dlg.pdf_path)
         except OSError as e:
-            QMessageBox.warning(self, "Потвърждение", f"PDF не можа да се запише:\n{e}")
-            return
-        pdf.open_file(path)
+            QMessageBox.warning(self, "Потвърждение", f"PDF не можа да се запише: {e}")
 
     def delete_selected(self):
         order_id = self._selected_order_id()
