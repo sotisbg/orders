@@ -73,7 +73,7 @@ def _check_db_path() -> bool:
 def main():
     _install_excepthook()
     app = QApplication(sys.argv)
-    app.setApplicationName("AstroReflect Orders")
+    app.setApplicationName("AROrders")
     if not _check_db_path():
         return
     from app.ui import sync_ui
