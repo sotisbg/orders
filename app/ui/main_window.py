@@ -43,6 +43,8 @@ class MainWindow(QMainWindow):
         backup_action.triggered.connect(self.backup_locally)
         restore_action = menu.addAction("Възстанови от архив…")
         restore_action.triggered.connect(self.restore_from_archive)
+        sync_action = menu.addAction("Синхронизирай с общата папка")
+        sync_action.triggered.connect(self.sync_now)
         log_action = menu.addAction("Покажи лог за грешки…")
         log_action.triggered.connect(self.show_error_log)
         menu.addSeparator()
@@ -70,7 +72,14 @@ class MainWindow(QMainWindow):
                 db.prune_backups(target, int(settings.get("keep_backups") or 0))
             except OSError as e:
                 QMessageBox.warning(self, "Архив", f"Автоматичният архив не успя:\n{e}")
+        from app.ui import sync_ui
+        sync_ui.run(self, "exit")
         super().closeEvent(event)
+
+    def sync_now(self):
+        from app.ui import sync_ui
+        if sync_ui.run(self, "manual"):
+            self._refresh_all_tabs()
 
     def show_error_log(self):
         path = os.path.join(db.data_dir(), "error.log")

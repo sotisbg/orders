@@ -127,6 +127,20 @@ class SettingsDialog(QDialog):
         db_layout.addWidget(hint)
         layout.addWidget(db_box)
 
+        share_box = QGroupBox("Обща папка (мрежа)")
+        form = QFormLayout(share_box)
+        self.shared_dir_edit = QLineEdit(settings.get("shared_dir") or "")
+        self.shared_dir_edit.setPlaceholderText(r"\\КОМПЮТЪР\Astroreflect\Orders — празно = без споделяне")
+        form.addRow("Обща папка:", _path_row(
+            self.shared_dir_edit, lambda: self._pick_dir(self.shared_dir_edit)))
+        form.addRow(_note(
+            "Попълва се само на ДРУГИЯ компютър - на този, на който е базата, остава празно. "
+            "Програмата работи с копие на този компютър и го синхронизира с общата папка при "
+            "старт, при изход и от „Файл → Синхронизирай“ (и PDF файловете). Ако и двата "
+            "компютъра са променили базата между две синхронизации, програмата пита кое "
+            "копие да остане - другото се пази в „_sync_конфликти“."))
+        layout.addWidget(share_box)
+
         backup_box = QGroupBox("Архиви")
         form = QFormLayout(backup_box)
         self.backup_dir_edit = QLineEdit(settings.get("backup_dir") or "")
@@ -491,4 +505,22 @@ class SettingsDialog(QDialog):
         settings.set_value("keep_backups", self.keep_spin.value())
         settings.set_value("pdf_dir", self.pdf_dir_edit.text().strip())
         settings.set_value("open_pdf_after_save", self.open_pdf_check.isChecked())
+        self._apply_shared_dir()
         self.accept()
+
+    def _apply_shared_dir(self):
+        from app import sync
+        from app.ui import sync_ui
+        new = self.shared_dir_edit.text().strip().strip('"')
+        if new == (settings.get("shared_dir") or ""):
+            return
+        settings.set_value("shared_dir", new)
+        settings.set_value("sync_base_hash", "")   # нова обща папка - първа синхронизация
+        if not new:
+            return
+        # досега базата е отваряна направо от общата папка -> работи се с локално копие
+        if os.path.abspath(db.db_path()).lower() == os.path.abspath(sync.shared_db_path(new)).lower():
+            settings.set_value("db_path", "")
+            self.db_changed = True
+        if sync_ui.run(self, "manual"):
+            self.db_changed = True

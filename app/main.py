@@ -76,6 +76,8 @@ def main():
     app.setApplicationName("AstroReflect Orders")
     if not _check_db_path():
         return
+    from app.ui import sync_ui
+    sync_ui.run(None, "start")
     db.init_db()
     fit_filter = FitToScreen(app)
     app.installEventFilter(fit_filter)
