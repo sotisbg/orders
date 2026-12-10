@@ -35,6 +35,12 @@ jobs:
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
 
+      # версията от тага влиза в програмата (заглавието на прозореца, Помощ → За AROrders)
+      - name: Write version into the app
+        shell: pwsh
+        run: |
+          "VERSION = `"${{ steps.version.outputs.version }}`"" | Out-File -FilePath app\_version.py -Encoding utf8
+
       - name: Build EXE with PyInstaller
         run: pyinstaller orders.spec --noconfirm
 

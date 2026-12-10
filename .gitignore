@@ -7,3 +7,4 @@ dist_installer/
 .venv/
 *.db
 artifact_download/
+app/_version.py
