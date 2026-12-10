@@ -52,9 +52,12 @@ def _order_state(mirrors):
 MAIN_STATUSES = [s for s in STATUS_ORDER if s != "cancelled"]
 
 
-def _make_chip(status, n):
+def _make_chip(status, n, numbers=()):
     chip = QLabel(str(n))
-    chip.setToolTip(STATUS_LABELS[status])
+    tip = STATUS_LABELS[status]
+    if numbers:
+        tip += "<br>" + "<br>".join(f"<b>№{num}</b>" for num in numbers)
+    chip.setToolTip(tip)
     chip.setAlignment(Qt.AlignCenter)
     chip.setStyleSheet(
         f"background: {STATUS_COLORS[status]}; color: #000; padding: 1px 6px;"
@@ -69,6 +72,10 @@ def _status_chips_widget(mirrors, background=None):
     еднакво във всички редове - вместо да се сбутват в началото. Показва се
     чип с бройката само ако има поне едно огледало в този статус."""
     counts = Counter(m["status"] for m in mirrors)
+    numbers = {}
+    for m in mirrors:
+        if m["blank_number"]:
+            numbers.setdefault(m["status"], []).append(m["blank_number"])
     container = QWidget()
     if background is not None:
         container.setStyleSheet(f"background: {background.name()};")
@@ -82,11 +89,11 @@ def _status_chips_widget(mirrors, background=None):
         slot_layout.setContentsMargins(0, 0, 0, 0)
         n = counts.get(status, 0)
         if n:
-            slot_layout.addWidget(_make_chip(status, n))
+            slot_layout.addWidget(_make_chip(status, n, numbers.get(status, ())))
         row.addWidget(slot)
     cancelled_n = counts.get("cancelled", 0)
     if cancelled_n:
-        row.addWidget(_make_chip("cancelled", cancelled_n))
+        row.addWidget(_make_chip("cancelled", cancelled_n, numbers.get("cancelled", ())))
     row.addStretch()
     return container
 

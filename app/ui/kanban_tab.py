@@ -32,7 +32,7 @@ class MirrorCard(QFrame):
         if refigure:
             title = QLabel(f"<b>{diam}</b>  ·  <span style='color:#7a3e9d;'>рефигуриране</span>")
         else:
-            title = QLabel(f"<b>{diam}</b>  ·  заготовка №{blank}")
+            title = QLabel(f"<b>{diam}</b>  ·  заготовка №<b>{blank}</b>")
         layout.addWidget(title)
 
         if mirror["thickness_mm"]:
