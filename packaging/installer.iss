@@ -1,4 +1,4 @@
-#define MyAppName "AROrders"
+﻿#define MyAppName "AROrders"
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0-dev"
 #endif
@@ -44,13 +44,17 @@ Type: dirifempty; Name: "{autopf}\{#OldAppName}"
 Type: filesandordirs; Name: "{autoprograms}\{#OldAppName}"
 Type: files; Name: "{autodesktop}\{#OldAppName}.lnk"
 Type: files; Name: "{app}\{#OldExeName}"
+; старият (скрит от Windows) пряк път за деинсталиране
+Type: files; Name: "{group}\Uninstall {#MyAppName}.lnk"
 
 [Files]
 Source: "..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
-Name: "{group}\Uninstall {#MyAppName}"; Filename: "{uninstallexe}"
+; Windows 10/11 скрива от менюто „Старт“ преки пътища с име „Uninstall …“ -
+; затова името е на български
+Name: "{group}\Деинсталирай {#MyAppName}"; Filename: "{uninstallexe}"
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
