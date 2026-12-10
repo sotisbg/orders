@@ -136,10 +136,10 @@ AGREEMENTS["np"] = {
     "origin": "European Union", "signature": True,
     "name_label": "Name of the signatory (in clear script)",
 }
-NP_TEXT = ("The exporter of the products covered by this document declares that, except "
-           "where otherwise clearly indicated, these products are of European Union origin "
-           "(country of manufacture: Bulgaria). This is a declaration of non-preferential "
-           "origin.")
+# държавата на произход е България (САЩ не приемат „European Union“ като държава)
+NP_TEXT = ("The exporter of the products covered by this document declares that these "
+           "products were manufactured in Bulgaria by the exporter and that their country "
+           "of origin is Bulgaria. This is a declaration of non-preferential origin.")
 
 # споразумения, при които има текст на декларация
 DECLARATION_CODES = ("kr", "pem", "uk", "jp", "ca", "ms", "np", "other")

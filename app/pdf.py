@@ -17,7 +17,8 @@ from PySide6.QtPrintSupport import QPrinter
 
 from app import models, origin, settings
 from app.invoice_lines import (
-    RETURNED_PREFIX_EN, apply_prices, full_description, mirror_lines,
+    RETURNED_PREFIX_EN, apply_prices, full_description, mirror_line, mirror_lines,
+    REFIGURE_PREFIX_BG, price_key, refigure_line,
 )
 from app.company import (
     DOC_TYPES, EXPORT_REASONS, PAYMENT_METHODS, VAT_REGIMES, amount_in_words,
@@ -741,6 +742,32 @@ def origin_block_html(inv, cfg) -> str:
             f'<tr><td colspan="2">{body}</td></tr>{rows_html}</table>')
 
 
+def serial_label(number) -> str:
+    """Номер на заготовката като сериен номер на огледалото: 2624 -> AR2624."""
+    n = str(number or "").strip()
+    return f"AR{n}" if n.isdigit() else n
+
+
+def line_serials(line, mirrors, cfg) -> list:
+    """Серийните номера на огледалата в реда: по mirror_id, а за събран ред
+    (няколко еднакви огледала) - огледалата със същото описание."""
+    live = [m for m in mirrors if m["status"] != "cancelled"]
+    mirror_id = line["mirror_id"] if "mirror_id" in line.keys() else None
+    if mirror_id is not None:
+        found = [m for m in live if m["id"] == mirror_id]
+    else:
+        key = price_key(line["description"])
+        if not key:
+            return []
+        found = []
+        for m in live:
+            refigure = (line["description"] or "").startswith(REFIGURE_PREFIX_BG)
+            ml = refigure_line(m, cfg) if refigure else mirror_line(m, cfg)
+            if price_key(ml["description"]) == key:
+                found.append(m)
+    return [serial_label(m["blank_number"]) for m in found if m["blank_number"]]
+
+
 def origin_declaration_html(inv, lines, cfg: dict, mirrors=()) -> str:
     """Самостоятелен документ с декларацията за произход: описва стоките
     достатъчно подробно (описание, HS код, количество, стойност) и сочи
@@ -793,10 +820,17 @@ def origin_declaration_html(inv, lines, cfg: dict, mirrors=()) -> str:
     for i, line in enumerate(lines, start=1):
         desc_bg, desc_en = full_description(line, mirrors, cfg)
         line_origin = (line["origin"] or "").strip()
+        if line_origin == "BG":
+            # непреференциален произход - държавата (за САЩ не важи „EU“)
+            line_origin = "Bulgaria" if code == "np" else "EU (BG)"
+        serials = line_serials(line, mirrors, cfg)
+        desc = _e(desc_en or desc_bg)
+        if serials:
+            desc += f'<br>Serial No: <b>{_e(", ".join(serials))}</b>'
         rows_html += (
-            f'<tr><td {td} align="center">{i}</td><td {td}>{_e(desc_en or desc_bg)}</td>'
+            f'<tr><td {td} align="center">{i}</td><td {td}>{desc}</td>'
             f'<td {td} align="center">{_e(line["hs_code"])}</td>'
-            f'<td {td} align="center">{_e("EU (" + line_origin + ")" if line_origin == "BG" else line_origin)}</td>'
+            f'<td {td} align="center">{_e(line_origin)}</td>'
             f'<td {td} align="right">{fmt_qty(line["qty"])}</td>'
             f'<td {td} align="right">{fmt_money((line["qty"] or 0) * (line["unit_price"] or 0))}</td></tr>'
         )
