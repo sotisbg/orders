@@ -126,13 +126,28 @@ AGREEMENTS = {
     },
 }
 
+# декларация за НЕпреференциален произход - за държави без (действащо)
+# споразумение, за ЕС и Турция: по желание, ако клиентът я поиска
+AGREEMENTS["np"] = {
+    "label": "Непреференциален произход (без споразумение)",
+    "agreement": "Non-preferential origin",
+    "title": "DECLARATION OF ORIGIN",
+    "number_label": "", "number_key": "",
+    "origin": "European Union", "signature": True,
+    "name_label": "Name of the signatory (in clear script)",
+}
+NP_TEXT = ("The exporter of the products covered by this document declares that, except "
+           "where otherwise clearly indicated, these products are of European Union origin "
+           "(country of manufacture: Bulgaria). This is a declaration of non-preferential "
+           "origin.")
+
 # споразумения, при които има текст на декларация
-DECLARATION_CODES = ("kr", "pem", "uk", "jp", "ca", "ms", "other")
+DECLARATION_CODES = ("kr", "pem", "uk", "jp", "ca", "ms", "np", "other")
 
 # ---------- избор по държава ----------
 # Потребителят избира държавата, а програмата - споразумението.
 # (български, английски, код на споразумението, вид при код "")
-# вид: eu - държава от ЕС (не се прави); none - няма споразумение с ЕС;
+# вид (при код np): eu - ЕС; none - няма споразумение с ЕС; tr - Турция (A.TR);
 # pending - споразумението е договорено, но още не е в сила
 _EU = [
     ("Австрия", "Austria"), ("Белгия", "Belgium"), ("България", "Bulgaria"),
@@ -168,34 +183,32 @@ _MERCOSUR = [("Аржентина", "Argentina"), ("Бразилия", "Brazil")
 # в сила се очаква първата половина на 2027
 _PENDING = [("Австралия", "Australia"), ("Индия", "India")]
 
-COUNTRIES = sorted(
-    [(bg, en, "", "eu") for bg, en in _EU]
-    + [(bg, en, "pem", "") for bg, en in _PEM]
+# държавите от ЕС са един ред „ЕС“ (не се изброяват в менюто)
+EU_ITEM = ("ЕС", "European Union", "np", "eu")
+COUNTRIES = [EU_ITEM] + sorted(
+    [(bg, en, "pem", "") for bg, en in _PEM]
     + [(bg, en, "other", "") for bg, en in _OTHER]
-    + [(bg, en, "", "none") for bg, en in _NONE]
+    + [(bg, en, "np", "none") for bg, en in _NONE]
     + [(bg, en, "ms", "") for bg, en in _MERCOSUR]
-    + [(bg, en, "", "pending") for bg, en in _PENDING]
+    + [(bg, en, "np", "pending") for bg, en in _PENDING]
     + [("Великобритания", "United Kingdom", "uk", ""), ("Южна Корея", "South Korea", "kr", ""),
        ("Япония", "Japan", "jp", ""), ("Канада", "Canada", "ca", ""),
-       ("Турция", "Turkey", "tr", "")],
+       ("Турция", "Turkey", "np", "tr")],
     key=lambda c: c[0])
 
-# кратко обяснение до името на държавата в падащото меню
-SHORT = {"kr": "споразумение ЕС–Корея", "pem": "PEM", "uk": "TCA ЕС–Великобритания",
-         "jp": "EPA ЕС–Япония", "ca": "CETA", "ms": "ЕС–Меркосур", "tr": "само A.TR от митницата",
-         "other": "споразумение - текстът се въвежда ръчно",
-         "eu": "ЕС - не се прави", "none": "няма споразумение - не се прави",
-         "pending": "споразумението още не е в сила - не се прави"}
-
 KIND_NOTES = {
-    "eu": "Държава от ЕС - декларация за произход не се прави (доставка в рамките на ЕС).",
-    "none": "Няма търговско споразумение с ЕС - декларация не се прави; "
-            "в Commercial Invoice остава само Country of origin.",
+    "eu": "Доставка в рамките на ЕС - декларация не е задължителна. Ако клиентът я поиска, "
+          "се издава декларация за непреференциален произход.",
+    "none": "Няма търговско споразумение с ЕС - декларация не е задължителна (мито не се "
+            "намалява). Ако клиентът я поиска - декларация за непреференциален произход.",
+    "tr": "За намалено мито огледалата пътуват с A.TR от митницата (чрез спедитора). "
+          "Ако клиентът поиска декларация - за непреференциален произход.",
     "pending": "Споразумението с ЕС е договорено, но още не е в сила (очаква се през 2027) - "
-               "засега декларация не се прави; в Commercial Invoice остава само Country of "
-               "origin. Когато влезе в сила, програмата трябва да се обнови.",
+               "засега няма намалено мито. Ако клиентът поиска декларация - за "
+               "непреференциален произход. Когато влезе в сила, програмата трябва да се обнови.",
     "unknown": "Проверете в Access2Markets (trade.ec.europa.eu/access-to-markets) дали има "
-               "споразумение с ЕС. Ако няма - декларация не се прави.",
+               "споразумение с ЕС - ако има, изберете „Друго споразумение (ръчен текст)“. "
+               "Иначе - декларация за непреференциален произход.",
 }
 
 
@@ -204,6 +217,9 @@ def find_country(text: str):
     t = (text or "").strip().lower()
     if not t:
         return None
+    if t in ("eu", "ес", "european union", "европейски съюз") or any(
+            t in (bg.lower(), en.lower()) for bg, en in _EU):
+        return EU_ITEM
     for c in COUNTRIES:
         if t in (c[0].lower(), c[1].lower()):
             return c
@@ -241,6 +257,8 @@ def declaration_text(code: str, cfg) -> str:
     a = agreement(code)
     if code not in DECLARATION_CODES or code == "other":
         return ""
+    if code == "np":
+        return NP_TEXT
     number = exporter_number(code, cfg)
     paren = f' ({a["number_label"]} {number})' if number else ""
     return STD_TEXT.format(paren=paren, origin=a["origin"])
@@ -248,7 +266,7 @@ def declaration_text(code: str, cfg) -> str:
 
 def needs_number(code: str, total_eur: float, cfg) -> bool:
     """Над 6000 EUR без номер на одобрен износител/REX декларацията не е валидна."""
-    return (code in DECLARATION_CODES and code != "other"
+    return (code in DECLARATION_CODES and code not in ("other", "np")
             and total_eur > THRESHOLD_EUR and not exporter_number(code, cfg))
 
 

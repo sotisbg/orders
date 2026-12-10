@@ -384,8 +384,9 @@ class InvoiceDialog(QDialog):
         hint = QLabel("Декларацията намалява митото в държави със споразумение с ЕС. До 6000 EUR "
                       "може да я направи всеки износител; над тази сума е нужен номер на одобрен "
                       "износител (Корея, PEM) или REX номер (Великобритания, Япония, Канада, Меркосур) - "
-                      "въвеждат се в Настройки → Митници. Държави без споразумение (САЩ, Китай, "
-                      "Тайван…) - без декларация, важи само Country of origin.")
+                      "въвеждат се в Настройки → Митници. За ЕС и държави без споразумение (САЩ, Китай…) "
+                      "декларация не е нужна, но при желание на клиента може да се издаде - "
+                      "за непреференциален произход.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #777;")
         form.addRow("", hint)
@@ -513,7 +514,10 @@ class InvoiceDialog(QDialog):
             self.advance_spin.setValue(int(inv["advance_percent"]))
         self._loading_origin = True
         code = origin.effective_code(inv)
-        origin_dialog.select_country(self.origin_combo, inv["buyer_country"], code)
+        if code:
+            origin_dialog.select_country(self.origin_combo, inv["buyer_country"], code)
+        else:
+            self.origin_combo.setCurrentIndex(0)   # документът е без декларация
         self._loading_origin = False
         self.origin_edit.setPlainText(inv["origin_declaration"] or "")
         if inv["origin_criteria"]:
@@ -614,7 +618,8 @@ class InvoiceDialog(QDialog):
         """Споразумението по държавата на получателя (само ако още не е избрано)."""
         if self._loading or self.origin_combo.currentIndex() > 0:
             return
-        origin_dialog.select_country(self.origin_combo, self.buyer["buyer_country"].text())
+        origin_dialog.select_country(self.origin_combo, self.buyer["buyer_country"].text(),
+                                     optional=False)
 
     def _update_title(self):
         bg, _en = DOC_TYPES[self.type_combo.currentData()]

@@ -30,27 +30,37 @@ def fill_country_combo(combo) -> None:
     combo.setMaxVisibleItems(25)
     combo.addItem("— Без декларация за произход —", "")
     for bg, en, code, kind in origin.COUNTRIES:
-        combo.addItem(f"{bg} ({en}) - {origin.SHORT[code or kind]}", code)
+        combo.addItem(bg, code)
         combo.setItemData(combo.count() - 1, kind, KIND_ROLE)
         combo.setItemData(combo.count() - 1, en, EN_ROLE)
-    combo.addItem("Друга държава със споразумение (ръчен текст)", "other")
-    combo.addItem("Друга държава - не е в списъка", "")
+    combo.addItem("Друго споразумение (ръчен текст)", "other")
+    combo.addItem("Друга държава", "np")
     combo.setItemData(combo.count() - 1, "unknown", KIND_ROLE)
 
 
-def select_country(combo, country: str, code: str = "") -> None:
-    """Избира държавата на получателя; ако за документа вече е записано друго
-    споразумение - първата държава с него (за „друго“ - реда с ръчен текст)."""
+def select_country(combo, country: str, code: str = "", optional: bool = True) -> None:
+    """Избира държавата на получателя. code - записаното за документа
+    споразумение (ако не съвпада с държавата - първата държава с него, а за
+    „друго“/непреференциален - редовете най-долу). optional=False - държава
+    без споразумение (непреференциален произход) НЕ се избира сама: остава
+    „Без декларация“ (фактурите да не получават декларация, която не е нужна)."""
+    if code == "tr":   # стари документи - Турция вече е непреференциален произход
+        code = "np"
     c = origin.find_country(country)
-    if c and (not code or c[2] == code):
-        combo.setCurrentIndex(max(0, combo.findData(c[1], EN_ROLE)))
+    if code:
+        if c and c[2] == code:
+            combo.setCurrentIndex(max(0, combo.findData(c[1], EN_ROLE)))
+        elif code == "other":
+            combo.setCurrentIndex(combo.count() - 2)
+        elif code == "np":
+            combo.setCurrentIndex(combo.count() - 1)
+        else:
+            combo.setCurrentIndex(max(0, combo.findData(code)))
         return
-    if code == "other":
-        combo.setCurrentIndex(combo.count() - 2)
-    elif code:
-        combo.setCurrentIndex(max(0, combo.findData(code)))
-    elif (country or "").strip():
-        combo.setCurrentIndex(combo.count() - 1)   # непозната държава - да се провери
+    if c and (optional or c[2] != "np"):
+        combo.setCurrentIndex(max(0, combo.findData(c[1], EN_ROLE)))
+    elif c is None and (country or "").strip() and optional:
+        combo.setCurrentIndex(combo.count() - 1)   # непозната държава
     else:
         combo.setCurrentIndex(0)
 
@@ -59,6 +69,8 @@ def country_note(combo) -> str:
     """Обяснение под менюто: кое споразумение се ползва и какво изисква."""
     code = combo.currentData() or ""
     kind = combo.currentData(KIND_ROLE) or ""
+    if kind:
+        return origin.KIND_NOTES.get(kind, "")
     if code:
         a = origin.agreement(code)
         return f'Споразумение: {a["label"]}.\n{a.get("note", "")}'.strip()
