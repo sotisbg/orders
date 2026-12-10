@@ -141,6 +141,10 @@ class OrdersTab(QWidget):
         confirm_btn = QPushButton("Потвърждение…")
         confirm_btn.setToolTip("Потвърждение на поръчката (Order confirmation) в PDF за избраната поръчка")
         confirm_btn.clicked.connect(self.order_confirmation)
+        origin_btn = QPushButton("Декларация за произход…")
+        origin_btn.setToolTip("Декларация за преференциален произход за избраната поръчка - към "
+                              "фактурата/проформата ѝ, а ако няма - от огледалата и цените")
+        origin_btn.clicked.connect(self.origin_declaration)
         self.search_edit = QLineEdit()
         self.search_edit.setPlaceholderText("Търсене по клиент…")
         self.search_edit.textChanged.connect(self.refresh)
@@ -150,6 +154,7 @@ class OrdersTab(QWidget):
         toolbar.addWidget(proforma_btn)
         toolbar.addWidget(invoice_btn)
         toolbar.addWidget(confirm_btn)
+        toolbar.addWidget(origin_btn)
         toolbar.addStretch()
         toolbar.addWidget(self.search_edit)
         layout.addLayout(toolbar)
@@ -402,6 +407,14 @@ class OrdersTab(QWidget):
                 pdf.open_file(dlg.pdf_path)
         except OSError as e:
             QMessageBox.warning(self, "Потвърждение", f"PDF не можа да се запише: {e}")
+
+    def origin_declaration(self):
+        order_id = self._selected_order_id()
+        if order_id is None:
+            QMessageBox.information(self, "Декларация за произход", "Изберете поръчка от списъка.")
+            return
+        from app.ui import origin_dialog
+        origin_dialog.run(self, order_id=order_id)
 
     def delete_selected(self):
         order_id = self._selected_order_id()

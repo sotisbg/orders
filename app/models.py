@@ -555,6 +555,31 @@ def get_invoice(invoice_id: int):
         conn.close()
 
 
+def set_invoice_origin(invoice_id: int, agreement: str, text: str, criteria: str) -> None:
+    """Записва само декларацията за произход на документа (без редовете)."""
+    conn = db.connect()
+    try:
+        conn.execute("UPDATE invoices SET origin_agreement=?, origin_declaration=?, "
+                     "origin_criteria=? WHERE id=?", (agreement, text, criteria, invoice_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def order_origin_invoice(order_id: int):
+    """Документът, към който се прави декларация за произход на поръчката:
+    най-новата неанулирана фактура, иначе проформа (без авансовите). None - няма."""
+    found = {}
+    for entry in list_invoices(doc_types=["invoice", "proforma"]):
+        inv = entry["invoice"]
+        if inv["order_id"] != order_id or inv["status"] == "cancelled" or is_advance_kind(inv):
+            continue
+        best = found.get(inv["doc_type"])
+        if best is None or inv["id"] > best:
+            found[inv["doc_type"]] = inv["id"]
+    return found.get("invoice") or found.get("proforma")
+
+
 def invoice_totals(inv, lines) -> dict:
     base = round(sum((l["qty"] or 0) * (l["unit_price"] or 0) for l in lines), 2)
     rate = inv["vat_rate"] or 0

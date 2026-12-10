@@ -651,9 +651,6 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
         extra += f'<p><b>VAT:</b> {vat_reason_text(inv, "en")}</p>'
     if inv["notes"]:
         extra += f'<p><b>Notes:</b> {_e(inv["notes"])}</p>'
-    # декларацията за произход е отделен блок със свои място, дата, име и подпис
-    origin_block = origin_block_html(inv, cfg)
-
     signer = cfg["issued_by_en"] or cfg["issued_by"]
     signature = _signature(cfg)
     # подписът/печатът е вдясно от декларацията и подписите, долният му край
@@ -684,8 +681,8 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
     parties = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
                f'<td width="49%" valign="top">{exporter}</td><td width="2%"></td>'
                f'<td width="49%" valign="top">{consignee}</td></tr></table>')
-    return (f"{head}<br>{parties}<br>{det_html}<br>{items}{extra}{declaration}"
-            + (f"<br>{origin_block}" if origin_block else ""))
+    # декларацията за произход НЕ е в CI - тя е отделен документ (origin_declaration_html)
+    return f"{head}<br>{parties}<br>{det_html}<br>{items}{extra}{declaration}"
 
 
 # ---------- декларация за преференциален произход ----------
@@ -754,13 +751,19 @@ def origin_declaration_html(inv, lines, cfg: dict, mirrors=()) -> str:
     lines = [l for l in lines if (l["unit_price"] or 0) >= 0]
     totals = models.invoice_totals(inv, lines)
     doc_name = DOC_TYPES.get(inv["doc_type"], ("", "Invoice"))[1]
+    # документ без фактура (направен направо от поръчката) сочи поръчката
+    if inv["number"]:
+        ref = f'{doc_name} No <b>{_e(inv["number"])}</b> of {fmt_date(inv["issue_date"])}'
+        commercial_doc = f'{doc_name} No {_e(inv["number"])} of {fmt_date(inv["issue_date"])}'
+    else:
+        ref = f'Order No <b>{_e(inv["order_number"])}</b>'
+        commercial_doc = ""
     head = (
         '<table width="100%" cellspacing="0" cellpadding="0"><tr>'
         f'<td valign="top">{_logo(cfg)}</td>'
         f'<td align="right" valign="top"><div style="font-size:16pt; color:#1f3b5a;">'
         f'<b>{a.get("title", "ORIGIN DECLARATION")}</b></div>'
-        f'<div style="font-size:10pt;">to {doc_name} No <b>{_e(inv["number"])}</b>'
-        f' of {fmt_date(inv["issue_date"])}</div></td>'
+        f'<div style="font-size:10pt;">to {ref}</div></td>'
         "</tr></table>"
     )
     consignee = _party_block("CONSIGNEE / BUYER", [
@@ -772,7 +775,7 @@ def origin_declaration_html(inv, lines, cfg: dict, mirrors=()) -> str:
                f'<td width="49%" valign="top">{_exporter_block(cfg)}</td><td width="2%"></td>'
                f'<td width="49%" valign="top">{consignee}</td></tr></table>')
     details = [
-        ("Commercial document", f'{doc_name} No {_e(inv["number"])} of {fmt_date(inv["issue_date"])}'),
+        ("Commercial document", commercial_doc),
         ("Order No", _e(inv["order_number"])),
         ("Country of destination", _e(inv["buyer_country"])),
         ("Agreement", _e(a.get("agreement") or "")),
@@ -803,6 +806,45 @@ def origin_declaration_html(inv, lines, cfg: dict, mirrors=()) -> str:
              f'style="border-collapse:collapse;">{rows_html}</table>')
     block = origin_block_html(inv, cfg)
     return f"{head}<br>{parties}<br>{det_html}<br>{items}<br><br>{block}"
+
+
+def order_origin_source(order_id: int) -> tuple:
+    """Данните за декларация за произход направо от поръчката, без фактура:
+    (документ като dict, редове, огледала). Редовете са огледалата с пълното
+    митническо описание, HS кода и произхода; цените - от поръчката
+    (потвърждение/проформа/фактура), без транспорта."""
+    order, mirrors = models.get_order(order_id)
+    cfg = models.get_settings()
+    client = models.get_client(order["client_id"])
+    refigure = order["order_type"] == "refigure"
+    prices = models.order_prices(order_id)
+    lines = apply_prices(mirror_lines(mirrors, cfg, customs=True, refigure=refigure),
+                         prices, extras=False)
+    city = " ".join(x for x in (client["postcode"], client["city"]) if x)
+    inv = {
+        "id": None, "doc_type": "", "number": "", "order_id": order_id,
+        "order_number": order["order_number"] or "",
+        "issue_date": date.today().isoformat(),
+        "buyer_name": " ".join((client["name"] or "").split()),
+        "buyer_address": client["address"] or "", "buyer_city": city,
+        "buyer_country": client["country"] or "", "buyer_vat": client["vat_number"] or "",
+        "ship_to": "",
+        "currency": (prices or {}).get("currency") or cfg.get("default_currency") or "EUR",
+        "exchange_rate": 0, "vat_rate": 0,
+        "origin_agreement": "", "origin_declaration": "", "origin_criteria": "",
+    }
+    return inv, lines, mirrors
+
+
+def save_origin_pdf(inv, lines, mirrors=(), path: str = "") -> str:
+    """Декларация за произход PDF от готови данни (фактура или поръчка)."""
+    cfg = models.get_settings()
+    html = origin_declaration_html(inv, lines, cfg, mirrors)
+    if not path:
+        ref = inv["number"] or f'Order{inv["order_number"]}'
+        name = safe_filename(f'OriginDeclaration_{ref}_{inv["buyer_name"]}') + ".pdf"
+        path = os.path.join(settings.pdf_dir(), name)
+    return render_pdf(html, path)
 
 
 # ---------- потвърждение на поръчка (Order confirmation) ----------

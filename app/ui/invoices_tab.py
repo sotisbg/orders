@@ -144,12 +144,13 @@ class InvoicesTab(QWidget):
                                 lambda: self.invoice_from_proforma(advance=True))
         self.from_proforma_btn.setMenu(proforma_menu)
         self.from_proforma_btn.setEnabled(False)
+        origin_btn = QPushButton("Декларация за произход…")
+        origin_btn.setToolTip("Отделна декларация за преференциален произход към избрания документ")
+        origin_btn.clicked.connect(self.origin_declaration)
         pay_btn = QPushButton("Плащания…")
         pay_btn.clicked.connect(self.payments)
         more_btn = QPushButton("Още ▾")
         more = QMenu(self)
-        more.addAction("Декларация за произход PDF", lambda: self.make_pdf("origin"))
-        more.addSeparator()
         more.addAction("Фактура от тази проформа", self.invoice_from_proforma)
         more.addAction("Кредитно известие към тази фактура", lambda: self.note_for("credit_note"))
         more.addAction("Дебитно известие към тази фактура", lambda: self.note_for("debit_note"))
@@ -158,7 +159,8 @@ class InvoicesTab(QWidget):
         more.addAction("Анулирай", self.cancel_selected)
         more.addAction("Изтрий", self.delete_selected)
         more_btn.setMenu(more)
-        for b in (new_btn, edit_btn, pdf_btn, ci_btn, self.from_proforma_btn, pay_btn, more_btn):
+        for b in (new_btn, edit_btn, pdf_btn, ci_btn, origin_btn, self.from_proforma_btn, pay_btn,
+                  more_btn):
             toolbar.addWidget(b)
         toolbar.addStretch()
         layout.addLayout(toolbar)
@@ -317,18 +319,26 @@ class InvoicesTab(QWidget):
         if InvoiceDialog(self, invoice_id=invoice_id).exec():
             self.refresh()
 
+    def origin_declaration(self):
+        invoice_id = self._selected_id()
+        if invoice_id is None:
+            QMessageBox.information(self, "Декларация за произход", "Изберете документ от списъка.")
+            return
+        from app.ui import origin_dialog
+        inv, _lines = models.get_invoice(invoice_id)
+        if inv["doc_type"] == models.CONFIRMATION_TYPE:
+            # към потвърждение - декларацията е към фактурата/проформата на поръчката
+            origin_dialog.run(self, order_id=inv["order_id"])
+        else:
+            origin_dialog.run(self, invoice_id=invoice_id)
+        self.refresh()
+
     def make_pdf(self, kind):
         invoice_id = self._selected_id()
         if invoice_id is None:
             return
         try:
             inv, _lines = models.get_invoice(invoice_id)
-            if kind == "origin" and not (inv["origin_declaration"] or "").strip():
-                QMessageBox.information(
-                    self, "Няма декларация",
-                    "Документът няма декларация за произход. Отворете го (Редактирай → "
-                    "таб за износ), изберете споразумението и запишете.")
-                return
             if inv["doc_type"] == models.CONFIRMATION_TYPE:
                 saved = models.get_order_confirmation(inv["order_id"])
                 path = pdf.save_order_confirmation_pdf(saved[1])
