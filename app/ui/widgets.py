@@ -1,8 +1,10 @@
-from PySide6.QtCore import QEvent, QObject, QRect
+from PySide6.QtCore import QEvent, QObject, QRect, Qt
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
-    QDialog, QMainWindow, QPlainTextEdit, QScrollArea, QWidget,
+    QComboBox, QCompleter, QDialog, QMainWindow, QPlainTextEdit, QScrollArea, QWidget,
 )
+
+from app import origin
 
 
 class TwoLineEdit(QPlainTextEdit):
@@ -21,6 +23,44 @@ class TwoLineEdit(QPlainTextEdit):
 
     def setText(self, text: str) -> None:
         self.setPlainText(text or "")
+
+
+class CountryCombo(QComboBox):
+    """Държава от списъка (app/origin.py COUNTRIES) - пише се или се избира;
+    до името е споразумението за декларацията за произход. text()/setText()
+    са като на QLineEdit; записва се английското име (напр. Norway), а
+    непозната държава - както е написана."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setMaxVisibleItems(20)
+        self.addItem("", "")
+        for bg, en, code, kind in origin.COUNTRIES:
+            self.addItem(f"{en} ({bg}) - {origin.SHORT[code or kind]}", en)
+        completer = QCompleter(self.model(), self)
+        completer.setCaseSensitivity(Qt.CaseInsensitive)
+        completer.setFilterMode(Qt.MatchContains)
+        completer.setCompletionMode(QCompleter.PopupCompletion)
+        self.setCompleter(completer)
+
+    def text(self) -> str:
+        typed = self.currentText().strip()
+        i = self.findText(typed)
+        if i > 0:
+            return self.itemData(i)
+        c = origin.find_country(typed)
+        return c[1] if c else typed
+
+    def setText(self, text: str) -> None:
+        c = origin.find_country(text)
+        i = self.findData(c[1]) if c else -1
+        if i > 0:
+            self.setCurrentIndex(i)
+        else:
+            self.setCurrentIndex(0)
+            self.setEditText(text or "")
 
 
 def set_cell_tooltips(table) -> None:

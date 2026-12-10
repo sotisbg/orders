@@ -116,6 +116,88 @@ AGREEMENTS = {
 # споразумения, при които има текст на декларация
 DECLARATION_CODES = ("kr", "pem", "uk", "jp", "ca", "other")
 
+# ---------- избор по държава ----------
+# Потребителят избира държавата, а програмата - споразумението.
+# (български, английски, код на споразумението, вид при код "")
+# вид: eu - държава от ЕС (не се прави); none - няма споразумение с ЕС;
+# check - не е сигурно дали има действащо споразумение - да се провери
+_EU = [
+    ("Австрия", "Austria"), ("Белгия", "Belgium"), ("България", "Bulgaria"),
+    ("Гърция", "Greece"), ("Германия", "Germany"), ("Дания", "Denmark"),
+    ("Естония", "Estonia"), ("Ирландия", "Ireland"), ("Испания", "Spain"),
+    ("Италия", "Italy"), ("Кипър", "Cyprus"), ("Латвия", "Latvia"), ("Литва", "Lithuania"),
+    ("Люксембург", "Luxembourg"), ("Малта", "Malta"), ("Нидерландия", "Netherlands"),
+    ("Полша", "Poland"), ("Португалия", "Portugal"), ("Румъния", "Romania"),
+    ("Словакия", "Slovakia"), ("Словения", "Slovenia"), ("Унгария", "Hungary"),
+    ("Финландия", "Finland"), ("Франция", "France"), ("Хърватия", "Croatia"),
+    ("Чехия", "Czech Republic"), ("Швеция", "Sweden"),
+]
+_PEM = [
+    ("Албания", "Albania"), ("Алжир", "Algeria"), ("Босна и Херцеговина", "Bosnia and Herzegovina"),
+    ("Грузия", "Georgia"), ("Египет", "Egypt"), ("Израел", "Israel"), ("Исландия", "Iceland"),
+    ("Йордания", "Jordan"), ("Косово", "Kosovo"), ("Ливан", "Lebanon"),
+    ("Лихтенщайн", "Liechtenstein"), ("Мароко", "Morocco"), ("Молдова", "Moldova"),
+    ("Норвегия", "Norway"), ("Палестина", "Palestine"), ("Северна Македония", "North Macedonia"),
+    ("Сърбия", "Serbia"), ("Тунис", "Tunisia"), ("Украйна", "Ukraine"),
+    ("Фарьорски острови", "Faroe Islands"), ("Черна гора", "Montenegro"),
+    ("Швейцария", "Switzerland"),
+]
+_OTHER = [
+    ("Виетнам", "Vietnam"), ("Еквадор", "Ecuador"), ("Колумбия", "Colombia"),
+    ("Мексико", "Mexico"), ("Нова Зеландия", "New Zealand"), ("Перу", "Peru"),
+    ("Сингапур", "Singapore"), ("Чили", "Chile"), ("Южна Африка", "South Africa"),
+]
+_NONE = [("САЩ", "USA"), ("Китай", "China"), ("Тайван", "Taiwan"), ("Хонконг", "Hong Kong")]
+_CHECK = [("Австралия", "Australia"), ("Индия", "India"), ("Бразилия", "Brazil"),
+          ("Аржентина", "Argentina")]
+
+COUNTRIES = sorted(
+    [(bg, en, "", "eu") for bg, en in _EU]
+    + [(bg, en, "pem", "") for bg, en in _PEM]
+    + [(bg, en, "other", "") for bg, en in _OTHER]
+    + [(bg, en, "", "none") for bg, en in _NONE]
+    + [(bg, en, "", "check") for bg, en in _CHECK]
+    + [("Великобритания", "United Kingdom", "uk", ""), ("Южна Корея", "South Korea", "kr", ""),
+       ("Япония", "Japan", "jp", ""), ("Канада", "Canada", "ca", ""),
+       ("Турция", "Turkey", "tr", "")],
+    key=lambda c: c[0])
+
+# кратко обяснение до името на държавата в падащото меню
+SHORT = {"kr": "споразумение ЕС–Корея", "pem": "PEM", "uk": "TCA ЕС–Великобритания",
+         "jp": "EPA ЕС–Япония", "ca": "CETA", "tr": "само A.TR от митницата",
+         "other": "споразумение - текстът се въвежда ръчно",
+         "eu": "ЕС - не се прави", "none": "няма споразумение - не се прави",
+         "check": "проверете дали има споразумение"}
+
+KIND_NOTES = {
+    "eu": "Държава от ЕС - декларация за произход не се прави (доставка в рамките на ЕС).",
+    "none": "Няма търговско споразумение с ЕС - декларация не се прави; "
+            "в Commercial Invoice остава само Country of origin.",
+    "check": "Не е сигурно дали към момента има действащо споразумение с ЕС. Проверете в "
+             "Access2Markets (trade.ec.europa.eu/access-to-markets). Ако има - изберете "
+             "„Друга държава със споразумение (ръчен текст)“ и въведете текста оттам.",
+    "unknown": "Проверете в Access2Markets (trade.ec.europa.eu/access-to-markets) дали има "
+               "споразумение с ЕС. Ако няма - декларация не се прави.",
+}
+
+
+def find_country(text: str):
+    """Държавата от списъка по име (български или английски) или None."""
+    t = (text or "").strip().lower()
+    if not t:
+        return None
+    for c in COUNTRIES:
+        if t in (c[0].lower(), c[1].lower()):
+            return c
+    code = suggest_agreement(t)   # синоними: UK, Korea, United States...
+    if t in ("us", "united states", "united states of america", "america"):
+        return next(c for c in COUNTRIES if c[1] == "USA")
+    if code:
+        same = [c for c in COUNTRIES if c[2] == code]
+        if len(same) == 1:
+            return same[0]
+    return None
+
 
 def agreement(code: str) -> dict:
     return AGREEMENTS.get(code or "", AGREEMENTS[""])

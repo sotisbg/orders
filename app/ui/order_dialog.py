@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (
 
 from app import models
 from app.ui import hints
-from app.ui.widgets import size_to_screen
+from app.ui.widgets import CountryCombo, size_to_screen
 from app.statuses import (
     COATING_TYPES, MATERIALS, ORDER_TYPES, PAYMENT_STATUSES, REFIGURE_START, is_refigure,
     status_label, statuses_for,
@@ -52,7 +52,9 @@ class OrderDialog(QDialog):
         self.client_combo.setEditable(True)
         self._load_clients()
         self.client_combo.currentIndexChanged.connect(self._on_client_picked)
-        self.country_edit = QLineEdit()
+        self.country_edit = CountryCombo()
+        self.country_edit.setToolTip("Изберете от списъка или пишете (на български или английски) - "
+                                     "до държавата е споразумението за декларацията за произход")
         self.order_date_edit = QDateEdit(calendarPopup=True)
         self.order_date_edit.setDisplayFormat("yyyy-MM-dd")
         self.order_date_none = QCheckBox("без дата")

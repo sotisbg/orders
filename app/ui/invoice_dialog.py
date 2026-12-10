@@ -10,6 +10,7 @@ from app import models, origin, pdf, settings
 from app.invoice_lines import apply_prices, mirror_lines, strip_customs_part
 from app.statuses import is_refigure
 from app.ui import hints
+from app.ui import origin_dialog
 from app.ui.widgets import TwoLineEdit, scrollable, size_to_screen
 from app.company import (
     CURRENCIES, DOC_TYPES, EXPORT_REASONS, INCOTERMS, INCOTERMS_BG, LANGUAGES,
@@ -366,10 +367,9 @@ class InvoiceDialog(QDialog):
         form.addRow("Причина за износа:", self.reason_combo)
         # декларация за преференциален произход - според споразумението с държавата
         self.origin_combo = QComboBox()
-        for code, a in origin.AGREEMENTS.items():
-            self.origin_combo.addItem(a["label"], code)
+        origin_dialog.fill_country_combo(self.origin_combo)
         self.origin_combo.currentIndexChanged.connect(self._on_origin_agreement_changed)
-        form.addRow("Декларация за\nпроизход:", self.origin_combo)
+        form.addRow("Декларация за\nпроизход -\nдържава:", self.origin_combo)
         self.origin_note = QLabel()
         self.origin_note.setWordWrap(True)
         self.origin_note.setStyleSheet("color: #555;")
@@ -385,7 +385,7 @@ class InvoiceDialog(QDialog):
                       "може да я направи всеки износител; над тази сума е нужен номер на одобрен "
                       "износител (Корея, PEM) или REX номер (Великобритания, Япония, Канада) - "
                       "въвеждат се в Настройки → Митници. Държави без споразумение (САЩ, Китай, "
-                      "Австралия…) - без декларация, важи само Country of origin.")
+                      "Тайван…) - без декларация, важи само Country of origin.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #777;")
         form.addRow("", hint)
@@ -513,7 +513,7 @@ class InvoiceDialog(QDialog):
             self.advance_spin.setValue(int(inv["advance_percent"]))
         self._loading_origin = True
         code = origin.effective_code(inv)
-        self.origin_combo.setCurrentIndex(max(0, self.origin_combo.findData(code)))
+        origin_dialog.select_country(self.origin_combo, inv["buyer_country"], code)
         self._loading_origin = False
         self.origin_edit.setPlainText(inv["origin_declaration"] or "")
         if inv["origin_criteria"]:
@@ -596,8 +596,9 @@ class InvoiceDialog(QDialog):
     def _on_origin_agreement_changed(self, *_):
         code = self.origin_combo.currentData() or ""
         a = origin.agreement(code)
-        self.origin_note.setText(a.get("note", ""))
-        self.origin_note.setVisible(bool(a.get("note")))
+        note = origin_dialog.country_note(self.origin_combo)
+        self.origin_note.setText(note)
+        self.origin_note.setVisible(bool(note))
         criteria = bool(a.get("criteria"))
         self.origin_criteria_label.setVisible(criteria)
         self.origin_criteria_edit.setVisible(criteria)
@@ -611,10 +612,9 @@ class InvoiceDialog(QDialog):
 
     def _suggest_origin(self):
         """Споразумението по държавата на получателя (само ако още не е избрано)."""
-        if self._loading or self.origin_combo.currentData():
+        if self._loading or self.origin_combo.currentIndex() > 0:
             return
-        code = origin.suggest_agreement(self.buyer["buyer_country"].text())
-        self.origin_combo.setCurrentIndex(max(0, self.origin_combo.findData(code)))
+        origin_dialog.select_country(self.origin_combo, self.buyer["buyer_country"].text())
 
     def _update_title(self):
         bg, _en = DOC_TYPES[self.type_combo.currentData()]

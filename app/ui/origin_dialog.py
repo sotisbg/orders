@@ -7,6 +7,7 @@
 износителя, получателя, редовете (описание, HS код, произход, стойност) и
 сочи фактурата или поръчката."""
 
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
     QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout,
@@ -15,6 +16,53 @@ from PySide6.QtWidgets import (
 from app import models, origin, pdf, settings
 from app.company import DOC_TYPES
 from app.ui.widgets import size_to_screen
+
+
+# ---------- падащо меню „Държава“ за декларацията ----------
+# данните на всеки ред: Qt.UserRole - код на споразумението; UserRole+1 - вид
+# (eu/none/check/unknown) при код ""; UserRole+2 - английското име на държавата
+KIND_ROLE = Qt.UserRole + 1
+EN_ROLE = Qt.UserRole + 2
+
+
+def fill_country_combo(combo) -> None:
+    combo.clear()
+    combo.setMaxVisibleItems(25)
+    combo.addItem("— Без декларация за произход —", "")
+    for bg, en, code, kind in origin.COUNTRIES:
+        combo.addItem(f"{bg} ({en}) - {origin.SHORT[code or kind]}", code)
+        combo.setItemData(combo.count() - 1, kind, KIND_ROLE)
+        combo.setItemData(combo.count() - 1, en, EN_ROLE)
+    combo.addItem("Друга държава със споразумение (ръчен текст)", "other")
+    combo.addItem("Друга държава - не е в списъка", "")
+    combo.setItemData(combo.count() - 1, "unknown", KIND_ROLE)
+
+
+def select_country(combo, country: str, code: str = "") -> None:
+    """Избира държавата на получателя; ако за документа вече е записано друго
+    споразумение - първата държава с него (за „друго“ - реда с ръчен текст)."""
+    c = origin.find_country(country)
+    if c and (not code or c[2] == code):
+        combo.setCurrentIndex(max(0, combo.findData(c[1], EN_ROLE)))
+        return
+    if code == "other":
+        combo.setCurrentIndex(combo.count() - 2)
+    elif code:
+        combo.setCurrentIndex(max(0, combo.findData(code)))
+    elif (country or "").strip():
+        combo.setCurrentIndex(combo.count() - 1)   # непозната държава - да се провери
+    else:
+        combo.setCurrentIndex(0)
+
+
+def country_note(combo) -> str:
+    """Обяснение под менюто: кое споразумение се ползва и какво изисква."""
+    code = combo.currentData() or ""
+    kind = combo.currentData(KIND_ROLE) or ""
+    if code:
+        a = origin.agreement(code)
+        return f'Споразумение: {a["label"]}.\n{a.get("note", "")}'.strip()
+    return origin.KIND_NOTES.get(kind, "")
 
 
 class OriginDialog(QDialog):
@@ -50,9 +98,8 @@ class OriginDialog(QDialog):
         form.addRow("Към:", info)
 
         self.combo = QComboBox()
-        for code, a in origin.AGREEMENTS.items():
-            self.combo.addItem(a["label"], code)
-        form.addRow("Споразумение:", self.combo)
+        fill_country_combo(self.combo)
+        form.addRow("Държава на\nполучателя:", self.combo)
         self.note = QLabel()
         self.note.setWordWrap(True)
         self.note.setStyleSheet("color: #555;")
@@ -84,20 +131,19 @@ class OriginDialog(QDialog):
         layout.addLayout(btns)
 
         # записаното споразумение на документа, иначе - според държавата
-        code = origin.effective_code(self.inv) or origin.suggest_agreement(self.inv["buyer_country"])
-        self._loading = True
-        self.combo.setCurrentIndex(max(0, self.combo.findData(code)))
-        self._loading = False
+        saved = origin.effective_code(self.inv)
+        select_country(self.combo, self.inv["buyer_country"], saved)
         self.combo.currentIndexChanged.connect(self._on_agreement_changed)
         self._on_agreement_changed()
-        if (self.inv["origin_declaration"] or "").strip() and code == origin.effective_code(self.inv):
+        if (self.inv["origin_declaration"] or "").strip() and saved == self.combo.currentData():
             self.text_edit.setPlainText(self.inv["origin_declaration"])
 
     def _on_agreement_changed(self, *_):
         code = self.combo.currentData() or ""
         a = origin.agreement(code)
-        self.note.setText(a.get("note", ""))
-        self.note.setVisible(bool(a.get("note")))
+        note = country_note(self.combo)
+        self.note.setText(note)
+        self.note.setVisible(bool(note))
         self.criteria_label.setVisible(bool(a.get("criteria")))
         self.criteria_edit.setVisible(bool(a.get("criteria")))
         has_text = code in origin.DECLARATION_CODES
@@ -110,7 +156,7 @@ class OriginDialog(QDialog):
         text = self.text_edit.toPlainText().strip()
         if code not in origin.DECLARATION_CODES or not text:
             QMessageBox.warning(self, "Няма декларация",
-                                "Изберете споразумение и попълнете текста на декларацията.")
+                                "Изберете държава със споразумение и попълнете текста на декларацията.")
             return
         if not any((l["unit_price"] or 0) > 0 for l in self.lines):
             if QMessageBox.question(self, "Няма цени",
