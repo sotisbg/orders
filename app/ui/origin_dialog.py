@@ -113,7 +113,7 @@ class OriginDialog(QDialog):
         form.addRow("Текст:", self.text_edit)
         hint = QLabel("До 6000 EUR декларацията може да я направи всеки износител; над тази "
                       "сума е нужен номер на одобрен износител (Корея, PEM) или REX номер "
-                      "(Великобритания, Япония, Канада) - Настройки → Митници.")
+                      "(Великобритания, Япония, Канада, Меркосур) - Настройки → Митници.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #777;")
         form.addRow("", hint)
