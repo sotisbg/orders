@@ -6,14 +6,14 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
-from app import models, pdf, settings
+from app import models, origin, pdf, settings
 from app.invoice_lines import apply_prices, mirror_lines, strip_customs_part
 from app.statuses import is_refigure
 from app.ui import hints
 from app.ui.widgets import TwoLineEdit, scrollable, size_to_screen
 from app.company import (
     CURRENCIES, DOC_TYPES, EXPORT_REASONS, INCOTERMS, INCOTERMS_BG, LANGUAGES,
-    ORIGIN_DECLARATION_TEMPLATE, PAYMENT_METHODS, VAT_REGIMES, suggest_language,
+    PAYMENT_METHODS, VAT_REGIMES, suggest_language,
     suggest_vat_regime,
 )
 
@@ -69,6 +69,7 @@ class InvoiceDialog(QDialog):
         self.cfg = models.get_settings()
         self._clients_by_name = {}
         self._loading = True
+        self._loading_origin = False
         size_to_screen(self, 0.95, 0.9, 1150, 820)
 
         outer = QVBoxLayout(self)
@@ -130,8 +131,9 @@ class InvoiceDialog(QDialog):
             if order_id is not None:
                 self._load_order(order_id)
         self._on_currency_changed(self.currency_combo.currentText())
-        self.origin_edit.setEnabled(self.origin_check.isChecked())
         self._loading = False
+        if invoice_id is None:
+            self._suggest_origin()
         self._update_title()
         self.recalc()
 
@@ -253,6 +255,7 @@ class InvoiceDialog(QDialog):
             grid.addWidget(edit, row_i + 1, col * 2 + 1)
         grid.setColumnStretch(1, 1)
         grid.setColumnStretch(3, 1)
+        self.buyer["buyer_country"].editingFinished.connect(self._suggest_origin)
         row.addWidget(buyer, 3)
 
         vat = QGroupBox("ДДС")
@@ -361,21 +364,41 @@ class InvoiceDialog(QDialog):
         self.reason_combo.setEditable(True)
         self.reason_combo.addItems(EXPORT_REASONS)
         form.addRow("Причина за износа:", self.reason_combo)
-        self.origin_check = QCheckBox("Декларация за преференциален произход (ЕС)")
+        # декларация за преференциален произход - според споразумението с държавата
+        self.origin_combo = QComboBox()
+        for code, a in origin.AGREEMENTS.items():
+            self.origin_combo.addItem(a["label"], code)
+        self.origin_combo.currentIndexChanged.connect(self._on_origin_agreement_changed)
+        form.addRow("Декларация за\nпроизход:", self.origin_combo)
+        self.origin_note = QLabel()
+        self.origin_note.setWordWrap(True)
+        self.origin_note.setStyleSheet("color: #555;")
+        form.addRow("", self.origin_note)
+        self.origin_criteria_edit = QLineEdit("C1")
+        self.origin_criteria_edit.setMaximumWidth(80)
+        self.origin_criteria_label = QLabel("Критерий за\nпроизход:")
+        form.addRow(self.origin_criteria_label, self.origin_criteria_edit)
         self.origin_edit = QPlainTextEdit()
-        self.origin_edit.setFixedHeight(55)
-        self.origin_check.toggled.connect(self._on_origin_toggled)
-        form.addRow("", self.origin_check)
+        self.origin_edit.setFixedHeight(70)
         form.addRow("Текст:", self.origin_edit)
-        hint = QLabel("Декларацията за произход намалява митото в държави със споразумение "
-                      "с ЕС (Великобритания, Швейцария, Норвегия, Япония, Канада…). До 6000 EUR "
-                      "може да я направи всеки износител; над тази сума е нужен REX номер.")
+        hint = QLabel("Декларацията намалява митото в държави със споразумение с ЕС. До 6000 EUR "
+                      "може да я направи всеки износител; над тази сума е нужен номер на одобрен "
+                      "износител (Корея, PEM) или REX номер (Великобритания, Япония, Канада) - "
+                      "въвеждат се в Настройки → Митници. Държави без споразумение (САЩ, Китай, "
+                      "Австралия…) - без декларация, важи само Country of origin.")
         hint.setWordWrap(True)
         hint.setStyleSheet("color: #777;")
         form.addRow("", hint)
+        btns = QHBoxLayout()
         ci_btn = QPushButton("Запази и направи Commercial Invoice PDF")
         ci_btn.clicked.connect(lambda: self.save(make_pdf=True, kind="commercial"))
-        form.addRow("", ci_btn)
+        self.origin_pdf_btn = QPushButton("Запази и направи Декларация за произход PDF")
+        self.origin_pdf_btn.clicked.connect(lambda: self.save(make_pdf=True, kind="origin"))
+        btns.addWidget(ci_btn)
+        btns.addWidget(self.origin_pdf_btn)
+        btns.addStretch()
+        form.addRow("", btns)
+        self._on_origin_agreement_changed()
         return w
 
     # ---------- зареждане ----------
@@ -488,8 +511,13 @@ class InvoiceDialog(QDialog):
         if inv["doc_type"] == "proforma" and inv["advance_percent"]:
             self.advance_check.setChecked(True)
             self.advance_spin.setValue(int(inv["advance_percent"]))
+        self._loading_origin = True
+        code = origin.effective_code(inv)
+        self.origin_combo.setCurrentIndex(max(0, self.origin_combo.findData(code)))
+        self._loading_origin = False
         self.origin_edit.setPlainText(inv["origin_declaration"] or "")
-        self.origin_check.setChecked(bool(inv["origin_declaration"]))
+        if inv["origin_criteria"]:
+            self.origin_criteria_edit.setText(inv["origin_criteria"])
         for line in lines:
             self.add_line(dict(line))
         self.type_combo.setEnabled(not keep_identity)
@@ -506,6 +534,7 @@ class InvoiceDialog(QDialog):
         self.buyer["buyer_contact"].setText(contact or client["contact"] or "")
         self.lang_combo.setCurrentIndex(self.lang_combo.findData(suggest_language(client["country"])))
         self._suggest_regime()
+        self._suggest_origin()
 
     # ---------- реакции ----------
 
@@ -564,10 +593,28 @@ class InvoiceDialog(QDialog):
         if not self.due_none.isChecked():
             self._set_default_due()
 
-    def _on_origin_toggled(self, checked):
-        if checked and not self.origin_edit.toPlainText().strip():
-            self.origin_edit.setPlainText(ORIGIN_DECLARATION_TEMPLATE)
-        self.origin_edit.setEnabled(checked)
+    def _on_origin_agreement_changed(self, *_):
+        code = self.origin_combo.currentData() or ""
+        a = origin.agreement(code)
+        self.origin_note.setText(a.get("note", ""))
+        self.origin_note.setVisible(bool(a.get("note")))
+        criteria = bool(a.get("criteria"))
+        self.origin_criteria_label.setVisible(criteria)
+        self.origin_criteria_edit.setVisible(criteria)
+        has_text = code in origin.DECLARATION_CODES
+        self.origin_edit.setEnabled(has_text)
+        self.origin_pdf_btn.setEnabled(has_text)
+        if self._loading_origin:
+            return
+        # при смяна на споразумението - неговият предписан текст
+        self.origin_edit.setPlainText(origin.declaration_text(code, self.cfg) if has_text else "")
+
+    def _suggest_origin(self):
+        """Споразумението по държавата на получателя (само ако още не е избрано)."""
+        if self._loading or self.origin_combo.currentData():
+            return
+        code = origin.suggest_agreement(self.buyer["buyer_country"].text())
+        self.origin_combo.setCurrentIndex(max(0, self.origin_combo.findData(code)))
 
     def _update_title(self):
         bg, _en = DOC_TYPES[self.type_combo.currentData()]
@@ -784,6 +831,21 @@ class InvoiceDialog(QDialog):
                                     "Има редове с цена 0. Да запиша ли все пак?") != QMessageBox.Yes:
                 return
 
+        origin_code = self.origin_combo.currentData() or ""
+        origin_text = (self.origin_edit.toPlainText().strip()
+                       if origin_code in origin.DECLARATION_CODES else "")
+        if kind == "origin" and not origin_text:
+            QMessageBox.warning(self, "Няма декларация",
+                                "Изберете споразумение и попълнете текста на декларацията.")
+            return
+        total_eur = self.recalc() * (self.rate_spin.value() if currency != "EUR" else 1)
+        if origin_text and origin.needs_number(origin_code, total_eur, self.cfg):
+            if QMessageBox.question(
+                self, "Над 6000 EUR",
+                f"Стойността е {total_eur:.2f} EUR - над 6000 EUR декларацията за произход е "
+                "валидна само с номер на одобрен износител / REX номер (Настройки → Митници), "
+                "а такъв няма.\nДа запиша ли все пак?") != QMessageBox.Yes:
+                return
         client_id = self._ensure_client()
         fields = {
             "doc_type": doc_type, "number": number, "order_id": order_id,
@@ -807,7 +869,9 @@ class InvoiceDialog(QDialog):
             "net_kg": self.net_spin.value() or None,
             "dimensions": self.dimensions_edit.text().strip(),
             "export_reason": self.reason_combo.currentText().strip(),
-            "origin_declaration": self.origin_edit.toPlainText().strip() if self.origin_check.isChecked() else "",
+            "origin_declaration": origin_text,
+            "origin_agreement": origin_code,
+            "origin_criteria": self.origin_criteria_edit.text().strip() if origin_code == "jp" else "",
             "notes": self.notes_edit.toPlainText().strip(),
             "advance_percent": self._advance_percent() or None,
             "invoice_kind": self.invoice_kind if doc_type == "invoice" else "",

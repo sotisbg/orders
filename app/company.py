@@ -6,6 +6,7 @@ COMPANY_DEFAULTS = {
     "city": "", "city_en": "",
     "country": "България", "country_en": "Bulgaria",
     "eik": "", "vat_number": "", "eori": "",
+    "approved_exporter_no": "", "rex_no": "",
     "mol": "", "mol_en": "",
     "phone": "", "email": "", "website": "",
     "bank": "", "bank_en": "", "iban": "", "bic": "",

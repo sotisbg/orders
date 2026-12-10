@@ -111,6 +111,8 @@ CREATE TABLE IF NOT EXISTS invoices (
     dimensions TEXT,
     export_reason TEXT,
     origin_declaration TEXT,
+    origin_agreement TEXT,
+    origin_criteria TEXT,
     notes TEXT,
     status TEXT NOT NULL DEFAULT 'issued',
     created_at TEXT
@@ -191,6 +193,12 @@ def _migrate(conn) -> None:
     if "invoices" in tables and "invoice_kind" not in _column_names(conn, "invoices"):
         # '' = обикновена фактура, 'advance' = авансова фактура
         conn.execute("ALTER TABLE invoices ADD COLUMN invoice_kind TEXT")
+    if "invoices" in tables:
+        # споразумение за декларацията за произход (app/origin.py) и критерий (Япония)
+        cols = _column_names(conn, "invoices")
+        for col in ("origin_agreement", "origin_criteria"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE invoices ADD COLUMN {col} TEXT")
 
     if "orders" in tables and "order_number" not in _column_names(conn, "orders"):
         conn.execute("ALTER TABLE orders ADD COLUMN order_number TEXT")

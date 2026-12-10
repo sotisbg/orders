@@ -15,7 +15,7 @@ from PySide6.QtGui import (
 )
 from PySide6.QtPrintSupport import QPrinter
 
-from app import models, settings
+from app import models, origin, settings
 from app.invoice_lines import (
     RETURNED_PREFIX_EN, apply_prices, full_description, mirror_lines,
 )
@@ -559,17 +559,7 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
     lines = [l for l in lines if (l["unit_price"] or 0) >= 0]
     totals = models.invoice_totals(inv, lines)
     title = "COMMERCIAL INVOICE"
-    exporter = _party_block("EXPORTER / SHIPPER", [
-        ("Name", _e(cfg["company_name_en"] or cfg["company_name"])),
-        ("Address", _e(", ".join(x for x in (
-            cfg["address_en"] or cfg["address"], cfg["city_en"] or cfg["city"],
-            cfg["country_en"] or "Bulgaria") if x))),
-        ("Company ID", _e(cfg["eik"])),
-        ("VAT No", _e(cfg["vat_number"])),
-        ("EORI No", _e(cfg["eori"])),
-        ("Contact person", _e(cfg["mol_en"] or cfg["mol"])),
-        ("Phone / e-mail", contact_html(" / ".join(x for x in (cfg["phone"], cfg["email"]) if x))),
-    ])
+    exporter = _exporter_block(cfg)
     consignee_addr = inv["ship_to"] or buyer_address_text(inv)
     consignee = _party_block("CONSIGNEE / BUYER", [
         ("Name", _e(inv["buyer_name"])),
@@ -659,10 +649,10 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
               f'{amount_in_words(totals["total"], currency, "en")}</p>')
     if inv["vat_reason"] and not totals["vat"]:
         extra += f'<p><b>VAT:</b> {vat_reason_text(inv, "en")}</p>'
-    if inv["origin_declaration"]:
-        extra += f'<p><b>Origin declaration:</b><br>{_e(inv["origin_declaration"])}</p>'
     if inv["notes"]:
         extra += f'<p><b>Notes:</b> {_e(inv["notes"])}</p>'
+    # декларацията за произход е отделен блок със свои място, дата, име и подпис
+    origin_block = origin_block_html(inv, cfg)
 
     signer = cfg["issued_by_en"] or cfg["issued_by"]
     signature = _signature(cfg)
@@ -694,7 +684,125 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
     parties = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
                f'<td width="49%" valign="top">{exporter}</td><td width="2%"></td>'
                f'<td width="49%" valign="top">{consignee}</td></tr></table>')
-    return f"{head}<br>{parties}<br>{det_html}<br>{items}{extra}{declaration}"
+    return (f"{head}<br>{parties}<br>{det_html}<br>{items}{extra}{declaration}"
+            + (f"<br>{origin_block}" if origin_block else ""))
+
+
+# ---------- декларация за преференциален произход ----------
+
+def _exporter_block(cfg) -> str:
+    return _party_block("EXPORTER / SHIPPER", [
+        ("Name", _e(cfg["company_name_en"] or cfg["company_name"])),
+        ("Address", _e(_exporter_address(cfg))),
+        ("Company ID", _e(cfg["eik"])),
+        ("VAT No", _e(cfg["vat_number"])),
+        ("EORI No", _e(cfg["eori"])),
+        ("Contact person", _e(cfg["mol_en"] or cfg["mol"])),
+        ("Phone / e-mail", contact_html(" / ".join(x for x in (cfg["phone"], cfg["email"]) if x))),
+    ])
+
+
+def _exporter_address(cfg) -> str:
+    return ", ".join(x for x in (
+        cfg["address_en"] or cfg["address"], cfg["city_en"] or cfg["city"],
+        cfg["country_en"] or "Bulgaria") if x)
+
+
+def origin_block_html(inv, cfg) -> str:
+    """Декларацията за произход според споразумението (app/origin.py):
+    предписаният текст, място и дата, име и - където се изисква - място за
+    саморъчен подпис. Подписът НЕ се слага като картинка: по споразуменията
+    ЕС-Корея и PEM той трябва да е оригинален, на ръка."""
+    code = origin.effective_code(inv)
+    text = (inv["origin_declaration"] or "").strip()
+    if code not in origin.DECLARATION_CODES or not text:
+        return ""
+    a = origin.agreement(code)
+    title = a["title"] + (f' &ndash; {_e(a["agreement"])}' if a.get("agreement") else "")
+    body = f'<p style="margin:4px 0;">{_e(text)}</p>'
+    if a.get("criteria"):
+        crit = (inv["origin_criteria"] if "origin_criteria" in inv.keys() else "") or ""
+        body += f'<p style="margin:4px 0;">(Origin criteria used: <b>{_e(crit)}</b>)</p>'
+    place = cfg["place_of_issue_en"] or cfg["city_en"] or cfg["city"]
+    if not a.get("signature") and not origin.exporter_number(code, cfg):
+        # без номер на износителя (до 6000 EUR) износителят се посочва с пълния адрес
+        place = _exporter_address(cfg)
+    rows = [("Place and date", ", ".join(x for x in (place, fmt_date(inv["issue_date"])) if x))]
+    if a.get("signature"):
+        signer = cfg["issued_by_en"] or cfg["mol_en"] or cfg["issued_by"] or cfg["mol"]
+        rows.append((a["name_label"], _e((signer or "").upper())))
+        rows.append(("Signature of the exporter<br>(original, in ink)",
+                     "<br><br>.............................................."))
+    else:
+        rows.append((a["name_label"], _e(cfg["company_name_en"] or cfg["company_name"])))
+    rows_html = "".join(
+        f'<tr><td style="color:#555;" width="32%" valign="bottom">{k}:</td>'
+        f'<td valign="bottom"><b>{v}</b></td></tr>' for k, v in rows)
+    return (f'<table width="100%" cellspacing="0" cellpadding="4" '
+            f'style="border:1px solid {BORDER};">'
+            f'<tr><td colspan="2" bgcolor="{SHADE}"><b>{title}</b></td></tr>'
+            f'<tr><td colspan="2">{body}</td></tr>{rows_html}</table>')
+
+
+def origin_declaration_html(inv, lines, cfg: dict, mirrors=()) -> str:
+    """Самостоятелен документ с декларацията за произход: описва стоките
+    достатъчно подробно (описание, HS код, количество, стойност) и сочи
+    фактурата, към която е - валиден като „друг търговски документ“."""
+    code = origin.effective_code(inv)
+    a = origin.agreement(code)
+    currency = inv["currency"] or "EUR"
+    lines = [l for l in lines if (l["unit_price"] or 0) >= 0]
+    totals = models.invoice_totals(inv, lines)
+    doc_name = DOC_TYPES.get(inv["doc_type"], ("", "Invoice"))[1]
+    head = (
+        '<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+        f'<td valign="top">{_logo(cfg)}</td>'
+        f'<td align="right" valign="top"><div style="font-size:16pt; color:#1f3b5a;">'
+        f'<b>{a.get("title", "ORIGIN DECLARATION")}</b></div>'
+        f'<div style="font-size:10pt;">to {doc_name} No <b>{_e(inv["number"])}</b>'
+        f' of {fmt_date(inv["issue_date"])}</div></td>'
+        "</tr></table>"
+    )
+    consignee = _party_block("CONSIGNEE / BUYER", [
+        ("Name", _e(inv["buyer_name"])),
+        ("Address", _e(inv["ship_to"] or buyer_address_text(inv))),
+        ("VAT No", _e(inv["buyer_vat"])),
+    ])
+    parties = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
+               f'<td width="49%" valign="top">{_exporter_block(cfg)}</td><td width="2%"></td>'
+               f'<td width="49%" valign="top">{consignee}</td></tr></table>')
+    details = [
+        ("Commercial document", f'{doc_name} No {_e(inv["number"])} of {fmt_date(inv["issue_date"])}'),
+        ("Order No", _e(inv["order_number"])),
+        ("Country of destination", _e(inv["buyer_country"])),
+        ("Agreement", _e(a.get("agreement") or "")),
+    ]
+    det_html = '<table cellspacing="0" cellpadding="2">' + "".join(
+        f'<tr><td style="color:#555;">{k}:</td><td><b>{v}</b></td></tr>' for k, v in details if v
+    ) + "</table>"
+    th = f'bgcolor="{SHADE}" style="border:1px solid {BORDER};"'
+    td = f'style="border:1px solid {BORDER};"'
+    rows_html = (
+        f'<tr><th {th} width="4%">#</th><th {th} align="left">Description of goods</th>'
+        f'<th {th} width="12%">HS code</th><th {th} width="8%">Origin</th>'
+        f'<th {th} width="7%">Qty</th><th {th} width="14%">Value ({currency})</th></tr>'
+    )
+    for i, line in enumerate(lines, start=1):
+        desc_bg, desc_en = full_description(line, mirrors, cfg)
+        line_origin = (line["origin"] or "").strip()
+        rows_html += (
+            f'<tr><td {td} align="center">{i}</td><td {td}>{_e(desc_en or desc_bg)}</td>'
+            f'<td {td} align="center">{_e(line["hs_code"])}</td>'
+            f'<td {td} align="center">{_e("EU (" + line_origin + ")" if line_origin == "BG" else line_origin)}</td>'
+            f'<td {td} align="right">{fmt_qty(line["qty"])}</td>'
+            f'<td {td} align="right">{fmt_money((line["qty"] or 0) * (line["unit_price"] or 0))}</td></tr>'
+        )
+    rows_html += (f'<tr><td {td} colspan="5" align="right"><b>Total</b></td>'
+                  f'<td {td} align="right"><b>{fmt_money(totals["base"])}</b></td></tr>')
+    items = (f'<table width="100%" cellspacing="0" cellpadding="4" '
+             f'style="border-collapse:collapse;">{rows_html}</table>')
+    block = origin_block_html(inv, cfg)
+    return f"{head}<br>{parties}<br>{det_html}<br>{items}<br><br>{block}"
 
 
 # ---------- потвърждение на поръчка (Order confirmation) ----------
@@ -879,10 +987,14 @@ def save_order_confirmation_pdf(data: dict, path: str = "") -> str:
 def save_invoice_pdf(invoice_id: int, kind: str = "invoice", path: str = "") -> str:
     inv, lines = models.get_invoice(invoice_id)
     cfg = models.get_settings()
-    if kind == "commercial":
+    if kind in ("commercial", "origin"):
         mirrors = models.get_order(inv["order_id"])[1] if inv["order_id"] is not None else []
-        html = commercial_html(inv, lines, cfg, mirrors)
-        prefix = "CommercialInvoice"
+        if kind == "origin":
+            html = origin_declaration_html(inv, lines, cfg, mirrors)
+            prefix = "OriginDeclaration"
+        else:
+            html = commercial_html(inv, lines, cfg, mirrors)
+            prefix = "CommercialInvoice"
     else:
         html = invoice_copies_html(inv, lines, cfg)
         prefix = {"invoice": "Faktura", "proforma": "Proforma", "credit_note": "KreditnoIzvestie",

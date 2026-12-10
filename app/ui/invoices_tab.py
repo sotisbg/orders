@@ -148,6 +148,8 @@ class InvoicesTab(QWidget):
         pay_btn.clicked.connect(self.payments)
         more_btn = QPushButton("Още ▾")
         more = QMenu(self)
+        more.addAction("Декларация за произход PDF", lambda: self.make_pdf("origin"))
+        more.addSeparator()
         more.addAction("Фактура от тази проформа", self.invoice_from_proforma)
         more.addAction("Кредитно известие към тази фактура", lambda: self.note_for("credit_note"))
         more.addAction("Дебитно известие към тази фактура", lambda: self.note_for("debit_note"))
@@ -321,6 +323,12 @@ class InvoicesTab(QWidget):
             return
         try:
             inv, _lines = models.get_invoice(invoice_id)
+            if kind == "origin" and not (inv["origin_declaration"] or "").strip():
+                QMessageBox.information(
+                    self, "Няма декларация",
+                    "Документът няма декларация за произход. Отворете го (Редактирай → "
+                    "таб за износ), изберете споразумението и запишете.")
+                return
             if inv["doc_type"] == models.CONFIRMATION_TYPE:
                 saved = models.get_order_confirmation(inv["order_id"])
                 path = pdf.save_order_confirmation_pdf(saved[1])
