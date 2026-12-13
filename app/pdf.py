@@ -768,6 +768,43 @@ def line_serials(line, mirrors, cfg) -> list:
     return [serial_label(m["blank_number"]) for m in found if m["blank_number"]]
 
 
+_ORIGIN_BUYER_KEYS = ("buyer_name", "buyer_address", "buyer_city", "buyer_country",
+                      "buyer_vat", "buyer_eik", "buyer_mol", "buyer_contact", "ship_to")
+
+
+def _origin_buyer(inv) -> dict:
+    """Данните за купувача в декларацията за произход: от документа, а
+    празните полета (стари фактури, документ от поръчката) - от картона на
+    клиента."""
+    keys = inv.keys()
+    buyer = {k: ((inv[k] if k in keys else "") or "") for k in _ORIGIN_BUYER_KEYS}
+    client_id = inv["client_id"] if "client_id" in keys else None
+    if client_id is None and "order_id" in keys and inv["order_id"] is not None:
+        order = models.get_order(inv["order_id"])[0]
+        client_id = order["client_id"] if order else None
+    client = models.get_client(client_id) if client_id is not None else None
+    if not client:
+        return buyer
+    c = {k: (client[k] or "") for k in client.keys()}
+    city = " ".join(x for x in (c.get("postcode", ""), c.get("city", "")) if x)
+    contact = "\n".join(x for x in (c.get("email", ""), c.get("phone", "")) if x) \
+        or c.get("contact", "")
+    fallback = {
+        "buyer_name": " ".join(c.get("name", "").split()),
+        "buyer_address": c.get("address", ""), "buyer_city": city,
+        "buyer_country": c.get("country", ""), "buyer_vat": c.get("vat_number", ""),
+        "buyer_eik": c.get("eik", ""), "buyer_mol": c.get("mol", ""),
+        "buyer_contact": contact,
+    }
+    # адресът (улица + град) се взема заедно, за да не се смесят двата източника
+    if not buyer["buyer_address"].strip() and not buyer["buyer_city"].strip():
+        buyer["buyer_address"], buyer["buyer_city"] = fallback["buyer_address"], city
+    for k, v in fallback.items():
+        if k not in ("buyer_address", "buyer_city") and not str(buyer[k]).strip():
+            buyer[k] = v
+    return buyer
+
+
 def origin_declaration_html(inv, lines, cfg: dict, mirrors=()) -> str:
     """Самостоятелен документ с декларацията за произход: описва стоките
     достатъчно подробно (описание, HS код, количество, стойност) и сочи
@@ -793,18 +830,26 @@ def origin_declaration_html(inv, lines, cfg: dict, mirrors=()) -> str:
         f'<div style="font-size:10pt;">to {ref}</div></td>'
         "</tr></table>"
     )
+    buyer = _origin_buyer(inv)
     consignee = _party_block("CONSIGNEE / BUYER", [
-        ("Name", _e(inv["buyer_name"])),
-        ("Address", _e(inv["ship_to"] or buyer_address_text(inv))),
-        ("VAT No", _e(inv["buyer_vat"])),
+        ("Name", _e(buyer["buyer_name"])),
+        ("Address", _e(buyer["ship_to"] or buyer_address_text(buyer))),
+        ("Company ID", _e(buyer["buyer_eik"])),
+        ("VAT No", _e(buyer["buyer_vat"])),
+        ("Contact person", _e(buyer["buyer_mol"])),
+        ("Phone / e-mail", contact_html(buyer["buyer_contact"])),
     ])
+    if buyer["ship_to"]:
+        consignee += "<br>" + _party_block("BILL TO", [
+            ("Address", _e(buyer_address_text(buyer))),
+        ])
     parties = ('<table width="100%" cellspacing="0" cellpadding="0"><tr>'
                f'<td width="49%" valign="top">{_exporter_block(cfg)}</td><td width="2%"></td>'
                f'<td width="49%" valign="top">{consignee}</td></tr></table>')
     details = [
         ("Commercial document", commercial_doc),
         ("Order No", _e(inv["order_number"])),
-        ("Country of destination", _e(inv["buyer_country"])),
+        ("Country of destination", _e(buyer["buyer_country"])),
         ("Agreement", _e(a.get("agreement") or "")),
     ]
     det_html = '<table cellspacing="0" cellpadding="2">' + "".join(
@@ -857,6 +902,7 @@ def order_origin_source(order_id: int) -> tuple:
     city = " ".join(x for x in (client["postcode"], client["city"]) if x)
     inv = {
         "id": None, "doc_type": "", "number": "", "order_id": order_id,
+        "client_id": order["client_id"],
         "order_number": order["order_number"] or "",
         "issue_date": date.today().isoformat(),
         "buyer_name": " ".join((client["name"] or "").split()),
