@@ -211,6 +211,9 @@ def _migrate(conn) -> None:
         # 'sale' = изработка на ново огледало, 'refigure' = рефигуриране на огледало на клиента
         conn.execute("ALTER TABLE orders ADD COLUMN order_type TEXT")
 
+    if "orders" in tables and "client_po" not in _column_names(conn, "orders"):
+        # № на поръчката (PO) при клиента - референция в документите
+        conn.execute("ALTER TABLE orders ADD COLUMN client_po TEXT")
     if "orders" in tables and "prices_json" not in _column_names(conn, "orders"):
         # цените на поръчката (JSON) - общи за потвърждението, проформата и фактурата
         conn.execute("ALTER TABLE orders ADD COLUMN prices_json TEXT")

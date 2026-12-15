@@ -154,7 +154,8 @@ def find_order_by_number(order_number: str) -> Optional[int]:
 
 def create_order(order_number: Optional[str], client_id: int, order_date: str,
                   deadline_date: str, invoice_number: str, invoice_amount: str,
-                  payment_status: str, notes: str, order_type: str = "sale") -> int:
+                  payment_status: str, notes: str, order_type: str = "sale",
+                  client_po: str = "") -> int:
     conn = db.connect()
     try:
         row = conn.execute("SELECT MAX(id) AS m FROM orders").fetchone()
@@ -164,10 +165,11 @@ def create_order(order_number: Optional[str], client_id: int, order_date: str,
         conn.execute(
             """INSERT INTO orders
                (id, order_number, client_id, order_date, deadline_date, invoice_number,
-                invoice_amount, payment_status, notes, created_at, order_type)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                invoice_amount, payment_status, notes, created_at, order_type, client_po)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (order_id, order_number, client_id, order_date, deadline_date, invoice_number,
-             invoice_amount, payment_status, notes, datetime.now().isoformat(), order_type),
+             invoice_amount, payment_status, notes, datetime.now().isoformat(), order_type,
+             client_po or ""),
         )
         conn.commit()
         return order_id
@@ -177,7 +179,8 @@ def create_order(order_number: Optional[str], client_id: int, order_date: str,
 
 def update_order(order_id: int, order_number: str, client_id: int, order_date: str,
                   deadline_date: str, invoice_number: str, invoice_amount: str,
-                  payment_status: str, notes: str, order_type: str = "sale") -> None:
+                  payment_status: str, notes: str, order_type: str = "sale",
+                  client_po: Optional[str] = None) -> None:
     conn = db.connect()
     try:
         conn.execute(
@@ -187,6 +190,8 @@ def update_order(order_id: int, order_number: str, client_id: int, order_date: s
             (order_number, client_id, order_date, deadline_date, invoice_number,
              invoice_amount, payment_status, notes, order_type, order_id),
         )
+        if client_po is not None:
+            conn.execute("UPDATE orders SET client_po=? WHERE id=?", (client_po, order_id))
         conn.commit()
     finally:
         conn.close()
@@ -573,7 +578,7 @@ def get_invoice(invoice_id: int):
     conn = db.connect()
     try:
         inv = conn.execute(
-            """SELECT i.*, o.order_number AS order_number,
+            """SELECT i.*, o.order_number AS order_number, o.client_po AS client_po,
                       r.number AS related_number, r.issue_date AS related_date,
                       r.doc_type AS related_type
                FROM invoices i

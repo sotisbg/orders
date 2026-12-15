@@ -41,12 +41,17 @@ class ConfirmationDialog(QDialog):
         form.addRow("Език:", self.lang_combo)
 
         self.order_number = QLineEdit(d["order_number"])
+        # стари записани потвърждения нямат PO - взима се от поръчката
+        self.client_po = QLineEdit(d.get("client_po") or
+                                   (models.get_order(order_id)[0]["client_po"] or ""))
+        self.client_po.setPlaceholderText("№ на поръчката при клиента (по избор)")
         self.order_date = QLineEdit(d["order_date"])
         self.confirm_date = QLineEdit(d["confirm_date"])
         self.deadline = QLineEdit(d["deadline"])
         self.deadline.setToolTip("Срок за изпълнение - дата или свободен текст "
                                  "(напр. „края на декември“); празно = не се показва.")
         form.addRow("Поръчка №:", self.order_number)
+        form.addRow("PO № на клиента:", self.client_po)
         form.addRow("Дата на поръчката:", self.order_date)
         form.addRow("Дата на потвърждение:", self.confirm_date)
         form.addRow("Срок за изпълнение:", self.deadline)
@@ -223,6 +228,7 @@ class ConfirmationDialog(QDialog):
         d.update({
             "lang": self.lang_combo.currentData(),
             "order_number": self.order_number.text().strip(),
+            "client_po": self.client_po.text().strip(),
             "order_date": self.order_date.text().strip(),
             "confirm_date": self.confirm_date.text().strip(),
             "deadline": self.deadline.text().strip(),

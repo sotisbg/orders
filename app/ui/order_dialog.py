@@ -46,6 +46,11 @@ class OrderDialog(QDialog):
         form = QFormLayout()
 
         self.order_number_edit = QLineEdit()
+        self.client_po_edit = QLineEdit()
+        self.client_po_edit.setPlaceholderText("№ на поръчката при клиента (по избор)")
+        self.client_po_edit.setToolTip("Референция на клиента (Purchase Order) - излиза в "
+                                       "потвърждението, проформата, фактурата и CI като "
+                                       "„Your PO No“.")
         self.type_combo = QComboBox()
         for code, label in ORDER_TYPES.items():
             self.type_combo.addItem(label, code)
@@ -69,7 +74,7 @@ class OrderDialog(QDialog):
         self.payment_combo.addItems(PAYMENT_STATUSES)
         self.notes_edit = QPlainTextEdit()
         self.notes_edit.setFixedHeight(70)
-        for field in (self.order_number_edit, self.type_combo, self.client_combo, self.country_edit,
+        for field in (self.order_number_edit, self.client_po_edit, self.type_combo, self.client_combo, self.country_edit,
                       self.invoice_number_edit, self.invoice_amount_edit, self.payment_combo):
             field.setMinimumWidth(300)
 
@@ -81,6 +86,7 @@ class OrderDialog(QDialog):
         deadline_row.addWidget(self.deadline_none)
 
         form.addRow("№ на поръчка:", self.order_number_edit)
+        form.addRow("PO № на клиента:", self.client_po_edit)
         form.addRow("Вид:", self.type_combo)
         form.addRow("Клиент:", self.client_combo)
         form.addRow("Държава:", self.country_edit)
@@ -145,6 +151,7 @@ class OrderDialog(QDialog):
         order, mirrors = models.get_order(order_id)
         self.setWindowTitle(f"Поръчка № {order['order_number']}")
         self.order_number_edit.setText(order["order_number"])
+        self.client_po_edit.setText(order["client_po"] or "")
         self.type_combo.setCurrentIndex(max(self.type_combo.findData(order["order_type"] or "sale"), 0))
         self.client_combo.setCurrentText(order["client_name"])
         self.country_edit.setText(order["client_country"] or "")
@@ -386,11 +393,13 @@ class OrderDialog(QDialog):
             self.order_id = models.create_order(
                 order_number, client_id, order_date, deadline_date,
                 invoice_number, invoice_amount, payment_status, notes, self._order_type(),
+                client_po=self.client_po_edit.text().strip(),
             )
         else:
             models.update_order(
                 self.order_id, order_number, client_id, order_date, deadline_date,
                 invoice_number, invoice_amount, payment_status, notes, self._order_type(),
+                client_po=self.client_po_edit.text().strip(),
             )
 
         for row_id in self._mirror_rows_to_delete:

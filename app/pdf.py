@@ -349,6 +349,12 @@ def proforma_customs_columns(inv) -> tuple:
                  if field in keys and inv[field])
 
 
+def client_po(inv) -> str:
+    """№ на поръчката (PO) при клиента - от поръчката (стари документи/речници без него - "")."""
+    keys = inv.keys()
+    return (inv["client_po"] or "").strip() if "client_po" in keys else ""
+
+
 def invoice_html(inv, lines, cfg: dict, copy_label: str = "", is_copy: bool = False) -> str:
     L = Lang(inv["language"])
     doc_type = inv["doc_type"]
@@ -381,8 +387,11 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "", is_copy: bool = Fa
     place = L.pick(cfg["place_of_issue"], cfg["place_of_issue_en"], " / ")
     if place:
         dates.append((L("Място на издаване", "Place of issue"), place))
-    if inv["order_number"]:
-        dates.append((L("По поръчка №", "Order No"), _e(inv["order_number"])))
+    # нашият № на поръчка НЕ се печата (по желание на потребителя, 15.12.2026):
+    # проформата е със същия номер, а клиентът се ориентира по своя PO №
+    po = client_po(inv)
+    if po:
+        dates.append((L("Ваша поръчка (PO) №", "Your PO No"), _e(po)))
     if doc_type in ("credit_note", "debit_note") and inv["related_number"]:
         dates.append((L("Към фактура №", "To invoice No"),
                       f'{_e(inv["related_number"])} / {fmt_date(inv["related_date"])}'))
@@ -608,7 +617,7 @@ def commercial_html(inv, lines, cfg: dict, mirrors=()) -> str:
     details = [
         ("Invoice No", _e(ref)),
         ("Date", fmt_date(inv["issue_date"])),
-        ("Order No", _e(inv["order_number"])),
+        *([("Buyer's PO No", _e(client_po(inv)))] if client_po(inv) else []),
         ("Country of origin", origin_text),
         ("Country of destination", _e(inv["buyer_country"])),
         ("Incoterms® 2020", _e(" ".join(x for x in (inv["incoterms"], inv["incoterms_place"]) if x))),
@@ -870,7 +879,7 @@ def origin_declaration_html(inv, lines, cfg: dict, mirrors=()) -> str:
                f'<td width="49%" valign="top">{consignee}</td></tr></table>')
     details = [
         ("Commercial document", commercial_doc),
-        ("Order No", _e(inv["order_number"])),
+        ("Buyer's PO No", _e(client_po(inv))),
         ("Country of destination", _e(buyer["buyer_country"])),
         ("Agreement", _e(a.get("agreement") or "")),
     ]
@@ -926,6 +935,7 @@ def order_origin_source(order_id: int) -> tuple:
         "id": None, "doc_type": "", "number": "", "order_id": order_id,
         "client_id": order["client_id"],
         "order_number": order["order_number"] or "",
+        "client_po": order["client_po"] or "",
         "issue_date": date.today().isoformat(),
         "buyer_name": " ".join((client["name"] or "").split()),
         "buyer_address": client["address"] or "", "buyer_city": city,
@@ -990,6 +1000,7 @@ def order_confirmation_data(order_id: int, lang: str = "") -> dict:
         "order_id": order_id,
         "lang": lang or suggest_language(country),
         "order_number": order["order_number"] or "",
+        "client_po": order["client_po"] or "",
         "order_date": fmt_date(order["order_date"]),
         "confirm_date": date.today().strftime("%d.%m.%Y"),
         "deadline": fmt_date(order["deadline_date"]),
@@ -1024,6 +1035,8 @@ def order_confirmation_html(data: dict, cfg: dict) -> str:
     )
     dates = [(L("Дата на поръчката", "Order date"), _e(data["order_date"])),
              (L("Дата на потвърждение", "Confirmation date"), _e(data["confirm_date"]))]
+    if data.get("client_po"):
+        dates.insert(0, (L("Ваша поръчка (PO) №", "Your PO No"), _e(data["client_po"])))
     if data["deadline"]:
         dates.append((L("Срок за изпълнение", "Estimated completion"), _e(data["deadline"])))
     dates_html = '<table cellspacing="0" cellpadding="2">' + "".join(
