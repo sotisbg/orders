@@ -17,7 +17,7 @@ from app.ui.widgets import size_to_screen
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"AROrders {VERSION} - Поръчки")
+        self.setWindowTitle(f"AR Orders {VERSION} - Поръчки")
         size_to_screen(self, 0.95, 0.92, 1450, 800)
 
         self.tabs = QTabWidget()
@@ -60,9 +60,9 @@ class MainWindow(QMainWindow):
             reports.addAction(label + "…", lambda c=code: ReportsDialog(self, c).exec())
 
         help_menu = self.menuBar().addMenu("Помощ")
-        help_menu.addAction("За AROrders…", lambda: QMessageBox.about(
-            self, "За AROrders",
-            f"<b>AROrders</b><br>Версия {VERSION}<br><br>Поръчки, производство и "
+        help_menu.addAction("За AR Orders…", lambda: QMessageBox.about(
+            self, "За AR Orders",
+            f"<b>AR Orders</b><br>Версия {VERSION}<br><br>Поръчки, производство и "
             "документи на АСТРОРЕФЛЕКТ ООД."))
 
     def open_settings(self):

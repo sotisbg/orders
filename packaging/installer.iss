@@ -1,12 +1,15 @@
-﻿#define MyAppName "AROrders"
+﻿#define MyAppName "AR Orders"
 #ifndef MyAppVersion
   #define MyAppVersion "0.0.0-dev"
 #endif
 #define MyAppPublisher "AstroReflect"
-#define MyAppExeName "AROrders.exe"
+#define MyAppExeName "AR Orders.exe"
 ; до v1.1.24 програмата се казваше "AstroReflect Orders" (AstroReflectOrders.exe)
 #define OldAppName "AstroReflect Orders"
 #define OldExeName "AstroReflectOrders.exe"
+; v1.1.25 … (до 15.12.2026) - "AROrders" (AROrders.exe)
+#define Old2AppName "AROrders"
+#define Old2ExeName "AROrders.exe"
 
 [Setup]
 ; AppId е същият като на "AstroReflect Orders" - новата версия заменя старата инсталация
@@ -15,13 +18,13 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 DefaultDirName={autopf}\{#MyAppName}
-; иначе би останала старата папка "AstroReflect Orders"
+; иначе биха останали старите папки "AstroReflect Orders" / "AROrders"
 UsePreviousAppDir=no
 DefaultGroupName={#MyAppName}
 UsePreviousGroup=no
 DisableProgramGroupPage=yes
 OutputDir=..\dist_installer
-OutputBaseFilename=AROrders-Setup-{#MyAppVersion}
+OutputBaseFilename=AR-Orders-Setup-{#MyAppVersion}
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
@@ -44,8 +47,13 @@ Type: dirifempty; Name: "{autopf}\{#OldAppName}"
 Type: filesandordirs; Name: "{autoprograms}\{#OldAppName}"
 Type: files; Name: "{autodesktop}\{#OldAppName}.lnk"
 Type: files; Name: "{app}\{#OldExeName}"
-; старият (скрит от Windows) пряк път за деинсталиране
-Type: files; Name: "{group}\Uninstall {#MyAppName}.lnk"
+; инсталацията под името "AROrders": програма, деинсталатор, преки пътища
+Type: files; Name: "{autopf}\{#Old2AppName}\{#Old2ExeName}"
+Type: files; Name: "{autopf}\{#Old2AppName}\unins*.*"
+Type: dirifempty; Name: "{autopf}\{#Old2AppName}"
+Type: filesandordirs; Name: "{autoprograms}\{#Old2AppName}"
+Type: files; Name: "{autodesktop}\{#Old2AppName}.lnk"
+Type: files; Name: "{app}\{#Old2ExeName}"
 
 [Files]
 Source: "..\dist\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion

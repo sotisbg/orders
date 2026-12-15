@@ -35,7 +35,7 @@ jobs:
           }
           echo "version=$ver" >> $env:GITHUB_OUTPUT
 
-      # версията от тага влиза в програмата (заглавието на прозореца, Помощ → За AROrders)
+      # версията от тага влиза в програмата (заглавието на прозореца, Помощ → За AR Orders)
       - name: Write version into the app
         shell: pwsh
         run: |
