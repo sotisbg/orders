@@ -227,6 +227,7 @@ class OrderDialog(QDialog):
             thickness.setValue(mirror["thickness_mm"] or 0)
             spec.setText(mirror["spec_text"] or "")
             blank.setText(mirror["blank_number"] or "")
+            blank.setProperty("orig_blank", mirror["blank_number"] or "")
             coating.setCurrentText(mirror["coating_type"] or "")
             material.setCurrentText(mirror["material"] or "")
             self._fill_status_combo(status, mirror["status"])
@@ -273,6 +274,46 @@ class OrderDialog(QDialog):
             self._mirror_rows_to_delete.append(row_id)
         self.mirror_table.removeRow(row)
 
+    def _check_blank_numbers(self) -> bool:
+        """Един номер на заготовка не може да е на две огледала. Проверяват се
+        само новите и сменените номера (старите дубликати в базата не спират
+        записа). Връща False и показва предупреждение при дубликат."""
+        rows = []
+        dialog_ids = list(self._mirror_rows_to_delete)
+        for row in range(self.mirror_table.rowCount()):
+            edit = self.mirror_table.cellWidget(row, 3)
+            header_item = self.mirror_table.verticalHeaderItem(row)
+            row_id = header_item.data(Qt.UserRole) if header_item else None
+            dialog_ids.append(row_id)
+            rows.append((row, edit.text().strip(), edit.property("orig_blank"), row_id))
+
+        seen = {}
+        for row, text, orig, row_id in rows:
+            key = models.blank_key(text)
+            if not key:
+                continue
+            changed = row_id is None or models.blank_key(orig) != key
+            if key in seen and (changed or seen[key][1]):
+                QMessageBox.warning(
+                    self, "Повтарящ се номер на заготовка",
+                    f"Заготовка № {text} е въведена два пъти в тази поръчка "
+                    f"(редове {seen[key][0] + 1} и {row + 1}). Смени единия номер.",
+                )
+                self.mirror_table.cellWidget(row, 3).setFocus()
+                return False
+            seen.setdefault(key, (row, changed))
+            if changed:
+                owner = models.find_blank_owner(text, exclude_ids=dialog_ids)
+                if owner:
+                    QMessageBox.warning(
+                        self, "Повтарящ се номер на заготовка",
+                        f"Заготовка № {text} вече е използвана в {owner}. "
+                        f"Смени номера.",
+                    )
+                    self.mirror_table.cellWidget(row, 3).setFocus()
+                    return False
+        return True
+
     def save(self):
         client_name = self.client_combo.currentText().strip()
         if not client_name:
@@ -290,6 +331,9 @@ class OrderDialog(QDialog):
                 self, "Грешка",
                 f"Вече има поръчка с № {order_number}. Избери друг номер.",
             )
+            return
+
+        if not self._check_blank_numbers():
             return
 
         order_date = "" if self.order_date_none.isChecked() else self.order_date_edit.date().toString("yyyy-MM-dd")

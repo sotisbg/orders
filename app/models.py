@@ -255,6 +255,40 @@ def next_blank_number() -> str:
         conn.close()
 
 
+def blank_key(blank_number: Optional[str]) -> str:
+    """Ключ за сравнение на номера на заготовки: без интервали, главни букви,
+    без префикса AR („AR2624“ = „2624“ = „ ar 2624 “)."""
+    key = "".join(str(blank_number or "").split()).upper()
+    if key.startswith("AR") and key[2:]:
+        key = key[2:]
+    return key
+
+
+def find_blank_owner(blank_number: Optional[str], exclude_ids=()) -> Optional[str]:
+    """Ако номерът на заготовка вече е зает от друго огледало (извън
+    exclude_ids), връща текст къде е: „поръчка 110-2“ или „склада“."""
+    key = blank_key(blank_number)
+    if not key:
+        return None
+    exclude = {i for i in exclude_ids if i is not None}
+    conn = db.connect()
+    try:
+        rows = conn.execute(
+            """SELECT m.id, m.blank_number, o.order_number
+               FROM mirrors m LEFT JOIN orders o ON o.id = m.order_id
+               WHERE m.blank_number IS NOT NULL AND TRIM(m.blank_number) <> ''"""
+        ).fetchall()
+    finally:
+        conn.close()
+    for r in rows:
+        if r["id"] in exclude or blank_key(r["blank_number"]) != key:
+            continue
+        if r["order_number"]:
+            return f"поръчка {r['order_number']}"
+        return "склада (Производство)"
+    return None
+
+
 def add_mirror(order_id: Optional[int], blank_number: Optional[str], diameter_mm: float,
                 spec_text: str, coating_type: str, status: str = "no_blank",
                 notes: str = "", thickness_mm: Optional[float] = None,

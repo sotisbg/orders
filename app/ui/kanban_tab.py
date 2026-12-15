@@ -157,6 +157,18 @@ class NewStockMirrorDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
 
+    def accept(self):
+        text = self.blank_number.text().strip()
+        owner = models.find_blank_owner(text)
+        if owner:
+            QMessageBox.warning(
+                self, "Повтарящ се номер на заготовка",
+                f"Заготовка № {text} вече е използвана в {owner}. Смени номера.",
+            )
+            self.blank_number.setFocus()
+            return
+        super().accept()
+
     def create(self):
         models.add_mirror(
             None, self.blank_number.text().strip() or None, self.diam.value(),
