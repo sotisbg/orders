@@ -485,6 +485,7 @@ INVOICE_FIELDS = (
     "incoterms", "incoterms_place", "transport", "tracking", "packages",
     "gross_kg", "net_kg", "dimensions", "export_reason", "origin_declaration",
     "origin_agreement", "origin_criteria", "notes", "status", "advance_percent", "invoice_kind", "data_json",
+    "show_hs_code", "show_origin",
 )
 LINE_FIELDS = ("description", "description_en", "hs_code", "origin", "qty",
                "unit", "unit_price", "mirror_id")

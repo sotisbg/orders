@@ -198,6 +198,23 @@ class InvoiceDialog(QDialog):
         advance_row.addWidget(QLabel("от стойността, остатъкът - преди изпращане"))
         advance_row.addStretch()
 
+        # проформа: по желание колони "HS код" и "Произход" в PDF (напр. когато
+        # клиентът иска да подготви вноса); фактурата не ги показва
+        self.show_hs_check = QCheckBox("HS код")
+        self.show_origin_check = QCheckBox("Произход")
+        for check in (self.show_hs_check, self.show_origin_check):
+            check.setToolTip("Отделна колона в проформата (стойностите са от колоните "
+                             "„HS код“ и „Произход“ в редовете)")
+        # с HS кода описанието на огледалата е пълното (както при износ)
+        self.show_hs_check.toggled.connect(self._apply_customs_descriptions)
+        self.customs_label = QLabel("В проформата:")
+        self.customs_box = QWidget()
+        customs_row = QHBoxLayout(self.customs_box)
+        customs_row.setContentsMargins(0, 0, 0, 0)
+        customs_row.addWidget(self.show_hs_check)
+        customs_row.addWidget(self.show_origin_check)
+        customs_row.addStretch()
+
         due_row = QHBoxLayout()
         due_row.addWidget(self.due_date)
         due_row.addWidget(self.due_none)
@@ -211,7 +228,7 @@ class InvoiceDialog(QDialog):
             ("Дата на издаване:", self.issue_date), ("Дата на дан. събитие:", self.tax_date),
             ("Срок за плащане:", due_row), ("Начин на плащане:", self.payment_combo),
             ("Поръчка №:", self.order_edit), (self.related_label, self.related_edit),
-            (self.advance_label, self.advance_box),
+            (self.advance_label, self.advance_box), (self.customs_label, self.customs_box),
         ]
         for i, (label, widget) in enumerate(cells):
             row, col = divmod(i, 2)
@@ -512,6 +529,9 @@ class InvoiceDialog(QDialog):
         if inv["doc_type"] == "proforma" and inv["advance_percent"]:
             self.advance_check.setChecked(True)
             self.advance_spin.setValue(int(inv["advance_percent"]))
+        if inv["doc_type"] == "proforma":
+            self.show_hs_check.setChecked(bool(inv["show_hs_code"]))
+            self.show_origin_check.setChecked(bool(inv["show_origin"]))
         self._loading_origin = True
         code = origin.effective_code(inv)
         if code:
@@ -578,6 +598,8 @@ class InvoiceDialog(QDialog):
         self.tabs.setTabVisible(self.export_tab_index, not is_proforma)
         self.advance_label.setVisible(is_proforma)
         self.advance_box.setVisible(is_proforma)
+        self.customs_label.setVisible(is_proforma)
+        self.customs_box.setVisible(is_proforma)
         if self.type_combo.isEnabled() and not self._loading:
             self.number_edit.setText(models.next_invoice_number(doc_type))
         self._apply_customs_descriptions()
@@ -631,7 +653,9 @@ class InvoiceDialog(QDialog):
         """Документът е за износ/митница - описанието е пълно (с материала,
         "оптически обработено, немонтирано"), нужно за HS кода."""
         return (self.regime_combo.currentData() in CUSTOMS_REGIMES
-                or self.type_combo.currentData() == "commercial")
+                or self.type_combo.currentData() == "commercial"
+                or (self.type_combo.currentData() == "proforma"
+                    and self.show_hs_check.isChecked()))
 
     def _apply_customs_descriptions(self):
         """При смяна на режима сменя описанията на огледалата между пълния
@@ -880,6 +904,8 @@ class InvoiceDialog(QDialog):
             "notes": self.notes_edit.toPlainText().strip(),
             "advance_percent": self._advance_percent() or None,
             "invoice_kind": self.invoice_kind if doc_type == "invoice" else "",
+            "show_hs_code": int(doc_type == "proforma" and self.show_hs_check.isChecked()),
+            "show_origin": int(doc_type == "proforma" and self.show_origin_check.isChecked()),
         }
         self.invoice_id = models.save_invoice(self.invoice_id, fields, lines)
         self._sync_order(doc_type, order_id, number)

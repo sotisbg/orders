@@ -199,6 +199,10 @@ def _migrate(conn) -> None:
         for col in ("origin_agreement", "origin_criteria"):
             if col not in cols:
                 conn.execute(f"ALTER TABLE invoices ADD COLUMN {col} TEXT")
+        # проформа: колони HS код / произход в PDF (1 = да; NULL/0 = не)
+        for col in ("show_hs_code", "show_origin"):
+            if col not in cols:
+                conn.execute(f"ALTER TABLE invoices ADD COLUMN {col} INTEGER")
 
     if "orders" in tables and "order_number" not in _column_names(conn, "orders"):
         conn.execute("ALTER TABLE orders ADD COLUMN order_number TEXT")

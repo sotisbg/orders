@@ -339,6 +339,16 @@ def advance_terms(inv, total: float, currency: str, L: Lang) -> str:
         f"{fmt_money(rest)} {currency} is payable immediately before shipment.")
 
 
+def proforma_customs_columns(inv) -> tuple:
+    """Кои митнически колони да има в PDF на проформата: ("hs", "origin").
+    Само за проформа; фактурата/известията никога не ги показват."""
+    if inv["doc_type"] != "proforma":
+        return ()
+    keys = inv.keys()
+    return tuple(col for col, field in (("hs", "show_hs_code"), ("origin", "show_origin"))
+                 if field in keys and inv[field])
+
+
 def invoice_html(inv, lines, cfg: dict, copy_label: str = "", is_copy: bool = False) -> str:
     L = Lang(inv["language"])
     doc_type = inv["doc_type"]
@@ -422,6 +432,14 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "", is_copy: bool = Fa
         ((L.lang != "en" and "Стойност", L.lang != "bg" and "Amount"),
          [fmt_money((l["qty"] or 0) * (l["unit_price"] or 0)) for l in lines]),
     ]
+    # проформа: по избор колони HS код / произход веднага след описанието
+    customs_cols = proforma_customs_columns(inv)
+    if "origin" in customs_cols:
+        columns.insert(1, ((L.lang != "en" and "Произход", L.lang != "bg" and "Origin"),
+                           [l["origin"] or "" for l in lines]))
+    if "hs" in customs_cols:
+        columns.insert(1, ((L.lang != "en" and "HS код", L.lang != "bg" and "HS code"),
+                           [l["hs_code"] or "" for l in lines]))
     widths = [_fit_width([h for h in heads if h], values) for heads, values in columns]
     column_title = lambda heads: "<br>".join(
         f"<i>{h}</i>" if k == 1 and L.lang == "bgen" else h for k, h in enumerate(heads) if h)
@@ -437,9 +455,13 @@ def invoice_html(inv, lines, cfg: dict, copy_label: str = "", is_copy: bool = Fa
         amount = (line["qty"] or 0) * (line["unit_price"] or 0)
         desc = L.pick(_e(line["description"]), _e(line["description_en"]))
         unit = _e(unit_text(line["unit"], L.lang)).replace(" / ", "<br>")
+        customs = "".join(f'<td {td} align="center">{_e(line[key])}</td>'
+                          for col, key in (("hs", "hs_code"), ("origin", "origin"))
+                          if col in customs_cols)
         rows_html += (
             f'<tr><td {td} align="center">{i}</td>'
             f'<td style="border:1px solid {BORDER}; font-size:8pt;">{desc}</td>'
+            f'{customs}'
             f'<td {td} align="center">{unit}</td>'
             f'<td {num}>{fmt_qty(line["qty"])}</td>'
             f'<td {num}>{fmt_money(line["unit_price"])}</td>'
