@@ -32,7 +32,7 @@ class MirrorCard(QFrame):
         if refigure:
             title = QLabel(f"<b>{diam}</b>  ·  <span style='color:#7a3e9d;'>рефигуриране</span>")
         else:
-            title = QLabel(f"<b>{diam}</b>  ·  заготовка №<b>{blank}</b>")
+            title = QLabel(f"<b>{diam}</b>  ·  огледало №<b>{blank}</b>")
         layout.addWidget(title)
 
         if mirror["thickness_mm"]:
@@ -93,7 +93,7 @@ class MirrorCard(QFrame):
             f"Да сменя ли статуса на "
             + (f"огледалото за рефигуриране на {self.mirror['client_name']}"
                if is_refigure(self.mirror["order_type"])
-               else f"заготовка №{self.mirror['blank_number'] or '—'}")
+               else f"огледало №{self.mirror['blank_number'] or '—'}")
             + f" на \"{status_label(new_status, self.mirror['order_type'])}\"?",
         ) != QMessageBox.Yes:
             return
@@ -147,7 +147,7 @@ class NewStockMirrorDialog(QDialog):
         layout.addRow("Диаметър:", self.diam)
         layout.addRow("Дебелина:", self.thickness)
         layout.addRow("Спецификация:", self.spec)
-        layout.addRow("Заготовка №:", self.blank_number)
+        layout.addRow("Огледало №:", self.blank_number)
         layout.addRow("Покритие:", self.coating)
         layout.addRow("Материал:", self.material)
         hints.apply(self, hints.KANBAN_NEW_MIRROR)
@@ -162,8 +162,8 @@ class NewStockMirrorDialog(QDialog):
         owner = models.find_blank_owner(text)
         if owner:
             QMessageBox.warning(
-                self, "Повтарящ се номер на заготовка",
-                f"Заготовка № {text} вече е използвана в {owner}. Смени номера.",
+                self, "Повтарящ се номер на огледало",
+                f"Огледало № {text} вече е използвано в {owner}. Смени номера.",
             )
             self.blank_number.setFocus()
             return

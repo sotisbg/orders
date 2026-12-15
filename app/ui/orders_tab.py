@@ -97,6 +97,22 @@ def _status_chips_widget(mirrors, background=None):
     row.addStretch()
     return container
 
+def _order_matches(query: str, od, mirrors) -> bool:
+    """Търсене в поръчката и огледалата ѝ. № на огледалото се сравнява и без
+    префикса AR и интервалите („ar 2624“ намира 2624)."""
+    blank_query = models.blank_key(query)
+    if blank_query and any(blank_query in models.blank_key(m["blank_number"])
+                           for m in mirrors if m["blank_number"]):
+        return True
+    fields = [od["order_number"], od["client_name"], od["client_country"],
+              od["invoice_number"], od["notes"]]
+    for m in mirrors:
+        fields += [m["spec_text"], m["notes"], m["material"], m["coating_type"]]
+        if m["diameter_mm"]:
+            fields.append(f"{m['diameter_mm']:g}")
+    return any(query in str(f).lower() for f in fields if f)
+
+
 def _order_number_key(order_number: str):
     """Естествено подреждане: '110-2' застава до '110', не след цифрата 1."""
     m = re.match(r"^-?\d+", order_number or "")
@@ -146,7 +162,12 @@ class OrdersTab(QWidget):
                               "фактурата/проформата ѝ, а ако няма - от огледалата и цените")
         origin_btn.clicked.connect(self.origin_declaration)
         self.search_edit = QLineEdit()
-        self.search_edit.setPlaceholderText("Търсене по клиент…")
+        self.search_edit.setPlaceholderText("Търсене: № огледало, № поръчка, клиент…")
+        self.search_edit.setToolTip(
+            "Търси в: № на огледалото (2624 или AR2624), № на поръчката, клиент, държава,\n"
+            "диаметър, спецификация и бележки на огледалата, № на фактура и бележки на поръчката.")
+        self.search_edit.setClearButtonEnabled(True)
+        self.search_edit.setMinimumWidth(260)
         self.search_edit.textChanged.connect(self.refresh)
         toolbar.addWidget(new_btn)
         toolbar.addWidget(edit_btn)
@@ -182,9 +203,9 @@ class OrdersTab(QWidget):
         rows = []
         for o in orders:
             od = o["order"]
-            if query and query not in (od["client_name"] or "").lower():
-                continue
             mirrors = o["mirrors"]
+            if query and not _order_matches(query, od, mirrors):
+                continue
             diam_counts = Counter(m["diameter_mm"] for m in mirrors if m["diameter_mm"])
             diameters = ", ".join(
                 f"{n}×{d:g}мм" if n > 1 else f"{d:g}мм"

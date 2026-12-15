@@ -18,7 +18,7 @@ from app.statuses import (
 
 
 MIRROR_COLS = ["Диаметър\n(мм)", "Дебелина\n(мм)", "Спецификация",
-               "Заготовка №", "Покритие", "Материал", "Статус", "Бележки"]
+               "Огледало №", "Покритие", "Материал", "Статус", "Бележки"]
 
 
 
@@ -295,8 +295,8 @@ class OrderDialog(QDialog):
             changed = row_id is None or models.blank_key(orig) != key
             if key in seen and (changed or seen[key][1]):
                 QMessageBox.warning(
-                    self, "Повтарящ се номер на заготовка",
-                    f"Заготовка № {text} е въведена два пъти в тази поръчка "
+                    self, "Повтарящ се номер на огледало",
+                    f"Огледало № {text} е въведено два пъти в тази поръчка "
                     f"(редове {seen[key][0] + 1} и {row + 1}). Смени единия номер.",
                 )
                 self.mirror_table.cellWidget(row, 3).setFocus()
@@ -306,8 +306,8 @@ class OrderDialog(QDialog):
                 owner = models.find_blank_owner(text, exclude_ids=dialog_ids)
                 if owner:
                     QMessageBox.warning(
-                        self, "Повтарящ се номер на заготовка",
-                        f"Заготовка № {text} вече е използвана в {owner}. "
+                        self, "Повтарящ се номер на огледало",
+                        f"Огледало № {text} вече е използвано в {owner}. "
                         f"Смени номера.",
                     )
                     self.mirror_table.cellWidget(row, 3).setFocus()
