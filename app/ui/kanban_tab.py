@@ -4,6 +4,8 @@ from PySide6.QtWidgets import (
     QPushButton, QScrollArea, QVBoxLayout, QWidget,
 )
 
+from PySide6.QtCore import QTimer
+
 from app import models
 from app.ui import hints
 from app.statuses import (
@@ -135,6 +137,10 @@ class NewStockMirrorDialog(QDialog):
         self.spec = QLineEdit()
         self.blank_number = QLineEdit(models.next_blank_number())
         self.blank_number.setPlaceholderText("(без №)")
+        self._checking_blank = False
+        self._just_warned = False
+        self.blank_number.editingFinished.connect(self._on_blank_edited)
+        self.blank_number.textChanged.connect(lambda _t: self.blank_number.setStyleSheet(""))
         self.coating = QComboBox()
         self.coating.addItems(COATING_TYPES)
         self.material = QComboBox()
@@ -157,17 +163,38 @@ class NewStockMirrorDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addRow(buttons)
 
-    def accept(self):
+    def _blank_ok(self) -> bool:
         text = self.blank_number.text().strip()
         owner = models.find_blank_owner(text)
-        if owner:
+        if not owner:
+            self.blank_number.setStyleSheet("")
+            return True
+        self.blank_number.setStyleSheet("background: #ffd6d6;")
+        self._checking_blank = True
+        try:
             QMessageBox.warning(
                 self, "Повтарящ се номер на огледало",
                 f"Огледало № {text} вече е използвано в {owner}. Смени номера.",
             )
             self.blank_number.setFocus()
+            self.blank_number.selectAll()
+        finally:
+            self._checking_blank = False
+        return False
+
+    def _on_blank_edited(self):
+        """Проверка веднага след въвеждане на номера."""
+        if self._checking_blank or self._blank_ok():
             return
-        super().accept()
+        # Enter в полето натиска и „Запиши“ - да не излиза второ предупреждение
+        self._just_warned = True
+        QTimer.singleShot(0, lambda: setattr(self, "_just_warned", False))
+
+    def accept(self):
+        if self._just_warned:
+            return
+        if self._blank_ok():
+            super().accept()
 
     def create(self):
         models.add_mirror(

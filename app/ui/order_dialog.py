@@ -1,6 +1,6 @@
 import re
 
-from PySide6.QtCore import Qt, QDate
+from PySide6.QtCore import Qt, QDate, QTimer
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFormLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox,
@@ -34,6 +34,8 @@ def money_text(text: str) -> str:
 class OrderDialog(QDialog):
     def __init__(self, parent=None, order_id: int | None = None):
         super().__init__(parent)
+        self._checking_blank = False
+        self._just_warned = False
         self.order_id = order_id
         self._mirror_rows_to_delete = []
         self._next_suggested_blank = None
@@ -255,6 +257,8 @@ class OrderDialog(QDialog):
         self.mirror_table.setCellWidget(row, 1, thickness)
         self.mirror_table.setCellWidget(row, 2, spec)
         self.mirror_table.setCellWidget(row, 3, blank)
+        blank.editingFinished.connect(lambda e=blank: self._on_blank_edited(e))
+        blank.textChanged.connect(lambda _t, e=blank: self._mark_blank(e, False))
         self.mirror_table.setCellWidget(row, 4, coating)
         self.mirror_table.setCellWidget(row, 5, material)
         self.mirror_table.setCellWidget(row, 6, status)
@@ -274,10 +278,11 @@ class OrderDialog(QDialog):
             self._mirror_rows_to_delete.append(row_id)
         self.mirror_table.removeRow(row)
 
-    def _check_blank_numbers(self) -> bool:
-        """Един номер на заготовка не може да е на две огледала. Проверяват се
+    def _blank_problems(self):
+        """Един номер на огледало не може да е на две огледала. Проверяват се
         само новите и сменените номера (старите дубликати в базата не спират
-        записа). Връща False и показва предупреждение при дубликат."""
+        записа). Връща [(ред, съобщение)]; при два еднакви реда в поръчката -
+        по едно за всеки от двата."""
         rows = []
         dialog_ids = list(self._mirror_rows_to_delete)
         for row in range(self.mirror_table.rowCount()):
@@ -287,6 +292,7 @@ class OrderDialog(QDialog):
             dialog_ids.append(row_id)
             rows.append((row, edit.text().strip(), edit.property("orig_blank"), row_id))
 
+        problems = []
         seen = {}
         for row, text, orig, row_id in rows:
             key = models.blank_key(text)
@@ -294,25 +300,58 @@ class OrderDialog(QDialog):
                 continue
             changed = row_id is None or models.blank_key(orig) != key
             if key in seen and (changed or seen[key][1]):
-                QMessageBox.warning(
-                    self, "Повтарящ се номер на огледало",
-                    f"Огледало № {text} е въведено два пъти в тази поръчка "
-                    f"(редове {seen[key][0] + 1} и {row + 1}). Смени единия номер.",
-                )
-                self.mirror_table.cellWidget(row, 3).setFocus()
-                return False
+                first = seen[key][0]
+                msg = (f"Огледало № {text} е въведено два пъти в тази поръчка "
+                       f"(редове {first + 1} и {row + 1}). Смени единия номер.")
+                problems += [(row, msg), (first, msg)]
+                continue
             seen.setdefault(key, (row, changed))
             if changed:
                 owner = models.find_blank_owner(text, exclude_ids=dialog_ids)
                 if owner:
-                    QMessageBox.warning(
-                        self, "Повтарящ се номер на огледало",
-                        f"Огледало № {text} вече е използвано в {owner}. "
-                        f"Смени номера.",
-                    )
-                    self.mirror_table.cellWidget(row, 3).setFocus()
-                    return False
-        return True
+                    problems.append((row, f"Огледало № {text} вече е използвано в {owner}. "
+                                          f"Смени номера."))
+        return problems
+
+    def _mark_blank(self, edit, bad: bool):
+        edit.setStyleSheet("background: #ffd6d6;" if bad else "")
+
+    def _on_blank_edited(self, edit):
+        """Проверка веднага след въвеждане на номера (Enter или излизане от полето)."""
+        if self._checking_blank:
+            return
+        row = next((r for r in range(self.mirror_table.rowCount())
+                    if self.mirror_table.cellWidget(r, 3) is edit), None)
+        if row is None:
+            return
+        msg = next((m for r, m in self._blank_problems() if r == row), None)
+        self._mark_blank(edit, msg is not None)
+        if msg is None:
+            return
+        self._checking_blank = True
+        try:
+            QMessageBox.warning(self, "Повтарящ се номер на огледало", msg)
+            edit.setFocus()
+            edit.selectAll()
+        finally:
+            self._checking_blank = False
+        # Enter в полето натиска и „Запиши“ - да не излиза второ предупреждение
+        self._just_warned = True
+        QTimer.singleShot(0, lambda: setattr(self, "_just_warned", False))
+
+    def _check_blank_numbers(self) -> bool:
+        """При запис: False и предупреждение, ако има повтарящ се номер."""
+        problems = self._blank_problems()
+        if not problems:
+            return True
+        row, msg = problems[0]
+        edit = self.mirror_table.cellWidget(row, 3)
+        self._mark_blank(edit, True)
+        if self._just_warned:
+            return False
+        QMessageBox.warning(self, "Повтарящ се номер на огледало", msg)
+        edit.setFocus()
+        return False
 
     def save(self):
         client_name = self.client_combo.currentText().strip()
