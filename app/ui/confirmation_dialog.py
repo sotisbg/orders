@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (
 
 from app import models, pdf
 from app.company import CURRENCIES, LANGUAGES, VAT_REGIMES
-from app.ui.widgets import TwoLineEdit, scrollable, size_to_screen
+from app.ui.widgets import TwoLineEdit, scrollable, set_multiline_columns, size_to_screen
 
 COL_BG, COL_EN, COL_QTY, COL_PRICE = range(4)
 
@@ -75,6 +75,7 @@ class ConfirmationDialog(QDialog):
         header.setSectionResizeMode(COL_QTY, QHeaderView.ResizeToContents)
         header.setSectionResizeMode(COL_PRICE, QHeaderView.ResizeToContents)
         self.table.setWordWrap(True)
+        set_multiline_columns(self.table, COL_BG, COL_EN)
         self.table.setMinimumHeight(190)
         for line in d["lines"]:
             self._add_row(line)

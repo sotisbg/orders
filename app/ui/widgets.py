@@ -1,7 +1,7 @@
-from PySide6.QtCore import QEvent, QObject, QRect
+from PySide6.QtCore import QEvent, QObject, QRect, Qt
 from PySide6.QtGui import QCursor, QGuiApplication
 from PySide6.QtWidgets import (
-    QDialog, QMainWindow, QPlainTextEdit, QScrollArea, QWidget,
+    QDialog, QMainWindow, QPlainTextEdit, QScrollArea, QStyledItemDelegate, QWidget,
 )
 
 
@@ -21,6 +21,57 @@ class TwoLineEdit(QPlainTextEdit):
 
     def setText(self, text: str) -> None:
         self.setPlainText(text or "")
+
+
+class MultiLineDelegate(QStyledItemDelegate):
+    """Многоредов редактор за клетка на таблица (описание на ред в документ):
+    Enter = нов ред; Ctrl+Enter, Tab или клик извън клетката - край на
+    редакцията; Esc - отказ. Редът на таблицата се разтяга по текста."""
+
+    MIN_LINES = 3
+
+    def createEditor(self, parent, option, index):
+        editor = QPlainTextEdit(parent)
+        editor.setTabChangesFocus(True)
+        editor.installEventFilter(self)
+        return editor
+
+    def setEditorData(self, editor, index):
+        editor.setPlainText(index.data(Qt.EditRole) or "")
+        editor.moveCursor(editor.textCursor().MoveOperation.End)
+
+    def setModelData(self, editor, model, index):
+        # празните редове в края/началото отпадат, вътрешните нови редове остават
+        text = "\n".join(l.rstrip() for l in editor.toPlainText().strip().splitlines())
+        model.setData(index, text, Qt.EditRole)
+
+    def updateEditorGeometry(self, editor, option, index):
+        # поне няколко реда височина, дори ако редът на таблицата е еднореден
+        rect = QRect(option.rect)
+        lines = max(self.MIN_LINES, editor.toPlainText().count("\n") + 2)
+        rect.setHeight(max(rect.height(), lines * editor.fontMetrics().lineSpacing() + 10))
+        editor.setGeometry(rect)
+        editor.raise_()
+
+    def eventFilter(self, editor, event):
+        if (event.type() == QEvent.KeyPress
+                and event.key() in (Qt.Key_Return, Qt.Key_Enter)
+                and event.modifiers() & Qt.ControlModifier):
+            self.commitData.emit(editor)
+            self.closeEditor.emit(editor)
+            return True
+        if event.type() == QEvent.KeyPress and event.key() in (Qt.Key_Return, Qt.Key_Enter):
+            return False   # QPlainTextEdit сам слага нов ред
+        return super().eventFilter(editor, event)
+
+
+def set_multiline_columns(table, *columns) -> None:
+    """Многоредово описание в дадените колони + височина на редовете по текста
+    (при setWordWrap(False) - само по изричните нови редове)."""
+    delegate = MultiLineDelegate(table)
+    for c in columns:
+        table.setItemDelegateForColumn(c, delegate)
+    table.itemChanged.connect(lambda item: table.resizeRowToContents(item.row()))
 
 
 def set_cell_tooltips(table) -> None:

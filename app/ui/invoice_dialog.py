@@ -11,7 +11,7 @@ from app.invoice_lines import apply_prices, mirror_lines, strip_customs_part
 from app.statuses import is_refigure
 from app.ui import hints
 from app.ui import origin_dialog
-from app.ui.widgets import TwoLineEdit, scrollable, size_to_screen
+from app.ui.widgets import TwoLineEdit, scrollable, set_multiline_columns, size_to_screen
 from app.company import (
     CURRENCIES, DOC_TYPES, EXPORT_REASONS, INCOTERMS, INCOTERMS_BG, LANGUAGES,
     PAYMENT_METHODS, VAT_REGIMES, suggest_language,
@@ -311,6 +311,10 @@ class InvoiceDialog(QDialog):
         header.setSectionResizeMode(COL_DESC, QHeaderView.Stretch)
         header.setSectionResizeMode(COL_DESC_EN, QHeaderView.Stretch)
         self.lines_table.itemChanged.connect(self._on_line_changed)
+        # дългото описание остава на един ред (както досега), а изричните
+        # нови редове (Enter в клетката) разтягат реда
+        self.lines_table.setWordWrap(False)
+        set_multiline_columns(self.lines_table, COL_DESC, COL_DESC_EN)
         self.lines_table.setMinimumHeight(110)
         layout.addWidget(self.lines_table)
 
@@ -679,6 +683,7 @@ class InvoiceDialog(QDialog):
                 desc.setText(strip_customs_part(current[0]))
                 desc_en.setText(strip_customs_part(current[1]))
         t.blockSignals(False)
+        t.resizeRowsToContents()
 
     # ---------- редове ----------
 
@@ -705,6 +710,7 @@ class InvoiceDialog(QDialog):
                 item.setData(VARIANTS_ROLE, line.get("variants"))
             self.lines_table.setItem(row, col, item)
         self.lines_table.blockSignals(False)
+        self.lines_table.resizeRowToContents(row)
         self.recalc()
 
     def _remove_line(self):
