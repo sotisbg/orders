@@ -61,35 +61,131 @@ add_client(shared, "ТЕСТ-общ")
 r = sync.sync_db()
 check("4. промяна в общата -> pulled", r.status == "pulled" and has_client(local, "ТЕСТ-общ"))
 
+def q(path, sql, args=()):
+    c = sqlite3.connect(path)
+    r = c.execute(sql, args).fetchall()
+    c.close()
+    return r
+
+
+def ex(path, sql, args=()):
+    c = sqlite3.connect(path)
+    cur = c.execute(sql, args)
+    c.commit()
+    c.close()
+    return cur.lastrowid
+
+
+def same_db():
+    return sync.content_hash(local) == sync.content_hash(shared)
+
+
+check("   има снимък на базата", os.path.isfile(sync.base_path()))
+
+# 5) нов клиент и от двете страни -> слети и двата, без конфликт
 add_client(local, "К1-локален")
 add_client(shared, "К1-общ")
 r = sync.sync_db()
-check("5. и двете -> conflict", r.status == "conflict" and os.path.isfile(r.shared_copy))
-s_local, s_shared = sync.summary(local), sync.summary(r.shared_copy)
-check("   summary чете поръчките", len(s_local["orders"]) > 0 and s_local["orders"] == s_shared["orders"])
-saved = sync.resolve(r, "shared")
-check("   пази общата: локалната има К1-общ, няма К1-локален",
-      has_client(local, "К1-общ") and not has_client(local, "К1-локален"))
-check("   загубилото копие е в _sync_конфликти", os.path.isfile(saved) and has_client(saved, "К1-локален"))
-check("   временното копие е изтрито", not os.path.exists(r.shared_copy))
-check("   след това -> same", sync.sync_db().status == "same")
+check("5. и двете добавят -> merged", r.status == "merged")
+check("   и двата клиента са и в двете бази", all(has_client(p, n) for p in (local, shared)
+                                                for n in ("К1-локален", "К1-общ")))
+check("   еднакви бази и после -> same", same_db() and sync.sync_db().status == "same")
+check("   копия преди сливането в _sync_сливания",
+      len(os.listdir(os.path.join(host, sync.MERGE_DIR))) == 2)
 
+# 6) нова поръчка с огледало тук, нова поръчка в общата със същото id
+cid = q(local, "SELECT MIN(id) FROM clients")[0][0]
+oid_new = q(local, "SELECT MAX(id) FROM orders")[0][0] + 1
+ex(local, "INSERT INTO orders(id, order_number, client_id) VALUES (?, 'П-ЛОК', ?)", (oid_new, cid))
+ex(local, "INSERT INTO mirrors(order_id, blank_number, status) VALUES (?, 'ОГЛ-ЛОК', 'no_blank')", (oid_new,))
+ex(local, "INSERT INTO invoices(doc_type, number, order_id, data_json) VALUES "
+          "('order_confirmation', 'П-ЛОК', ?, ?)", (oid_new, '{"order_id": %d}' % oid_new))
+ex(shared, "INSERT INTO orders(id, order_number, client_id) VALUES (?, 'П-ОБЩ', ?)", (oid_new, cid))
+r = sync.sync_db()
+check("6. id-сблъсък на поръчки -> merged", r.status == "merged")
+lok = q(local, "SELECT id FROM orders WHERE order_number='П-ЛОК'")
+obs = q(local, "SELECT id FROM orders WHERE order_number='П-ОБЩ'")
+check("   двете поръчки са с различни id", lok and obs and lok[0][0] != obs[0][0])
+check("   огледалото сочи към преномерираната поръчка",
+      q(local, "SELECT order_id FROM mirrors WHERE blank_number='ОГЛ-ЛОК'")[0][0] == lok[0][0])
+check("   data_json.order_id е преномериран",
+      '"order_id": %d' % lok[0][0] in q(local, "SELECT data_json FROM invoices WHERE number='П-ЛОК'")[0][0])
+check("   общата е същата", same_db())
+
+# 7) различни полета на един запис -> автоматично
+oid = obs[0][0]
+ex(local, "UPDATE orders SET notes='бележка-тук' WHERE id=?", (oid,))
+ex(shared, "UPDATE orders SET payment_status='paid' WHERE id=?", (oid,))
+r = sync.sync_db()
+check("7. различни полета -> merged и двете промени",
+      r.status == "merged" and q(shared, "SELECT notes, payment_status FROM orders WHERE id=?", (oid,))
+      == [("бележка-тук", "paid")])
+
+# 8) едно и също поле -> конфликт, избор
+ex(local, "UPDATE orders SET notes='Н-тук', deadline_date='2027-01-01' WHERE id=?", (oid,))
+ex(shared, "UPDATE orders SET notes='Н-общ' WHERE id=?", (oid,))
+r = sync.sync_db()
+check("8. едно поле -> conflict с 1 разлика",
+      r.status == "conflict" and r.merge and len(r.merge.report.conflicts) == 1
+      and r.merge.report.conflicts[0].column == "notes")
+k = r.merge.report.conflicts[0].key
+r = sync.finish_merge(r, {k: "local"})
+check("   избор „тук“: notes=Н-тук, срокът също е слят",
+      q(shared, "SELECT notes, deadline_date FROM orders WHERE id=?", (oid,)) == [("Н-тук", "2027-01-01")]
+      and same_db())
+ex(local, "UPDATE orders SET notes='А' WHERE id=?", (oid,))
+ex(shared, "UPDATE orders SET notes='Б' WHERE id=?", (oid,))
+r = sync.sync_db()
+work = r.merge.work
+sync.discard(r)
+check("   отказ: нищо не е пипнато, временната папка е изтрита",
+      q(local, "SELECT notes FROM orders WHERE id=?", (oid,)) == [("А",)]
+      and q(shared, "SELECT notes FROM orders WHERE id=?", (oid,)) == [("Б",)]
+      and not os.path.exists(work))
+r = sync.sync_db()
+r = sync.finish_merge(r, {})
+check("   без избор -> остава общата", q(local, "SELECT notes FROM orders WHERE id=?", (oid,)) == [("Б",)])
+
+# 9) изтриване
+ex(local, "DELETE FROM mirrors WHERE blank_number='ОГЛ-ЛОК'")
+ex(local, "DELETE FROM clients WHERE name='К1-общ'")
+add_client(shared, "К9")
+r = sync.sync_db()
+check("9. изтрито тук (непипнато там) -> изтрито и в общата",
+      r.status == "merged" and not q(shared, "SELECT 1 FROM mirrors WHERE blank_number='ОГЛ-ЛОК'")
+      and not has_client(shared, "К1-общ") and has_client(local, "К9"))
+ex(local, "DELETE FROM clients WHERE name='К9'")
+ex(shared, "UPDATE clients SET phone='123' WHERE name='К9'")
+r = sync.sync_db()
+check("   изтрито тук, променено там -> конфликт „целият запис“",
+      r.status == "conflict" and r.merge.report.conflicts[0].column == "*")
+sync.finish_merge(r, {})
+check("   по подразбиране записът остава", has_client(local, "К9") and same_db())
+
+# 10) броячи и дублирани номера
+ex(local, "UPDATE app_settings SET value='77' WHERE key='next_invoice_number'")
+ex(shared, "UPDATE app_settings SET value='75' WHERE key='next_invoice_number'")
+ex(local, "INSERT INTO invoices(doc_type, number) VALUES ('invoice', '9999999901')")
+ex(shared, "INSERT INTO invoices(doc_type, number) VALUES ('invoice', '9999999901')")
+r = sync.sync_db()
+check("10. next_invoice_number -> по-големият, без конфликт",
+      r.status == "merged" and q(shared, "SELECT value FROM app_settings WHERE key='next_invoice_number'") == [("77",)])
+check("   предупреждение за дублиран № документ",
+      any("9999999901" in w for w in r.warnings))
+
+# 11) без снимък -> старият избор на цяло копие
+os.remove(sync.base_path())
 add_client(local, "К2-локален")
 add_client(shared, "К2-общ")
 r = sync.sync_db()
+check("11. без снимък -> conflict за цялото копие", r.status == "conflict" and not r.merge
+      and os.path.isfile(r.shared_copy))
 saved = sync.resolve(r, "local")
-check("6. пази тази: общата има К2-локален, няма К2-общ",
+check("   пази тази: общата има К2-локален, няма К2-общ",
       has_client(shared, "К2-локален") and not has_client(shared, "К2-общ"))
 check("   загубилата обща е в _sync_конфликти", has_client(saved, "К2-общ"))
-check("   след това -> same", sync.sync_db().status == "same")
-
-add_client(local, "К3")
-add_client(shared, "К3x")
-r = sync.sync_db()
-sync.discard(r)
-check("7. отказ: нищо не е променено и конфликтът остава",
-      has_client(local, "К3") and not has_client(shared, "К3") and sync.sync_db().status == "conflict")
-sync.resolve(sync.sync_db(), "shared")
+check("   снимъкът е възстановен и после -> same",
+      os.path.isfile(sync.base_path()) and sync.sync_db().status == "same")
 
 # PDF
 os.makedirs(os.path.join(host, "PDF"), exist_ok=True)
@@ -99,7 +195,7 @@ with open(os.path.join(host, "PDF", "там.pdf"), "wb") as f:
     f.write(b"%PDF-1 shared")
 r = sync.sync_db()
 sync.sync_pdfs(r)
-check("8. PDF в двете посоки", r.pdf_in == 1 and r.pdf_out == 1
+check("12. PDF в двете посоки", r.pdf_in == 1 and r.pdf_out == 1
       and os.path.isfile(os.path.join(host, "PDF", "тук.pdf"))
       and os.path.isfile(os.path.join(settings.pdf_dir(), "там.pdf")))
 r = sync.sync_db()
@@ -114,17 +210,17 @@ check("   по-новият в общата се взема", r.pdf_in == 1
       and open(os.path.join(settings.pdf_dir(), "тук.pdf"), "rb").read() == b"%PDF-1 newer")
 
 settings.set_value("shared_dir", os.path.join(work, "няма такава"))
-check("9. недостъпна папка -> unreachable", sync.sync_db().status == "unreachable")
+check("13. недостъпна папка -> unreachable", sync.sync_db().status == "unreachable")
 settings.set_value("shared_dir", "")
-check("10. без обща папка -> off", sync.sync_db().status == "off")
+check("14. без обща папка -> off", sync.sync_db().status == "off")
 settings.set_value("shared_dir", host)
 settings.set_value("db_path", shared)
-check("11. работи направо с общата -> off", sync.sync_db().status == "off")
+check("15. работи направо с общата -> off", sync.sync_db().status == "off")
 settings.set_value("db_path", "")
 
 c = sqlite3.connect(SRC)
-check("12. реалната база не е пипната (няма ТЕСТ клиенти)",
-      c.execute("SELECT COUNT(*) FROM clients WHERE name LIKE 'ТЕСТ%' OR name LIKE 'К_-%'").fetchone()[0] == 0)
+check("16. реалната база не е пипната",
+      c.execute("SELECT COUNT(*) FROM clients WHERE name LIKE 'ТЕСТ%' OR name LIKE 'К_-%' OR name='К9'").fetchone()[0] == 0)
 c.close()
 
 shutil.rmtree(work, ignore_errors=True)
