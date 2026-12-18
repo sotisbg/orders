@@ -115,45 +115,79 @@ class StockTab(QWidget):
 
     def refresh(self):
         stock = models.list_stock()
-        demand = models.pending_demand_by_diameter()
+        demand = models.pending_demand()
 
-        self.table.setRowCount(len(stock))
-        for r, s in enumerate(stock):
-            diam = s["diameter_mm"]
-            need = demand.get(diam, 0)
-            suggestion = max(need - (s["spare_count"] + s["ordered_count"]), 0)
+        # Редовете от склада + Ø×дебелина на чакащи огледала без запис в склада
+        rows = [(models.stock_key(s["diameter_mm"], s["thickness_mm"]), s) for s in stock]
+        known = {key for key, _ in rows}
+        rows += [(key, None) for key in demand if key not in known]
+        rows.sort(key=lambda kr: kr[0])
 
-            values = [
-                f"{diam:g}",
-                f"{s['thickness_mm']:g}" if s["thickness_mm"] else "-",
-                str(s["spare_count"]), str(s["ordered_count"]),
-                s["supplier_name"] or "", s["notes"] or "",
-                str(need), str(suggestion) if suggestion else "-",
-            ]
+        self.table.setRowCount(0)
+        self.table.setRowCount(len(rows))
+        for r, (key, s) in enumerate(rows):
+            diam, thick = key
+            waiting = demand.get(key, [])
+            need = len(waiting)
+            have = (s["spare_count"] + s["ordered_count"]) if s is not None else 0
+            suggestion = max(need - have, 0)
+
+            if s is not None:
+                values = [
+                    f"{diam:g}", f"{thick:g}" if thick else "-",
+                    str(s["spare_count"]), str(s["ordered_count"]),
+                    s["supplier_name"] or "", s["notes"] or "",
+                ]
+            else:
+                values = [f"{diam:g}", f"{thick:g}" if thick else "-",
+                          "0", "0", "", "няма запис в склада"]
+            values += [str(need) if need else "-", str(suggestion) if suggestion else "-"]
             for c, val in enumerate(values):
                 item = QTableWidgetItem(val)
-                item.setData(Qt.UserRole, s["id"])
+                item.setData(Qt.UserRole, s["id"] if s is not None else None)
+                item.setData(Qt.UserRole + 1, key)
+                if c == 6 and waiting:
+                    item.setToolTip("Поръчки: " + ", ".join(str(w) for w in waiting))
                 if c == 7 and suggestion:
                     item.setBackground(NEED_COLOR)
+                if s is None:
+                    font = item.font()
+                    font.setItalic(True)
+                    item.setFont(font)
+                    if c == 5:
+                        item.setToolTip("Огледала с тези Ø и дебелина чакат заготовка, но в склада "
+                                        "няма такъв ред.\nДвоен клик - създава записа.")
                 self.table.setItem(r, c, item)
         set_cell_tooltips(self.table)
         self.table.resizeColumnsToContents()
 
-    def _selected_stock(self):
+    def _selected_row(self):
+        """(запис от склада или None, ключ Ø×дебелина) за избрания ред."""
         row = self.table.currentRow()
-        if row < 0:
-            return None
+        if row < 0 or self.table.item(row, 0) is None:
+            return None, None
         stock_id = self.table.item(row, 0).data(Qt.UserRole)
-        for s in models.list_stock():
-            if s["id"] == stock_id:
-                return s
-        return None
+        key = self.table.item(row, 0).data(Qt.UserRole + 1)
+        if stock_id is not None:
+            for s in models.list_stock():
+                if s["id"] == stock_id:
+                    return s, key
+        return None, key
+
+    def _selected_stock(self):
+        return self._selected_row()[0]
 
     def edit_selected(self):
-        stock = self._selected_stock()
+        stock, key = self._selected_row()
         if stock is None:
-            return
-        dlg = EditStockDialog(self, stock)
+            if key is None:
+                return
+            # ред само от чакащите огледала - създава се запис с техните Ø и дебелина
+            dlg = EditStockDialog(self, None)
+            dlg.diameter.setValue(key[0])
+            dlg.thickness.setValue(key[1])
+        else:
+            dlg = EditStockDialog(self, stock)
         if dlg.exec():
             dlg.save()
             self.refresh()

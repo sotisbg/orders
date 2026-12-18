@@ -28,7 +28,7 @@ class MainWindow(QMainWindow):
         self.clients_tab = ClientsTab()
         self.suppliers_tab = SuppliersTab()
         self.tabs.addTab(self.orders_tab, "Поръчки")
-        self.tabs.addTab(self.kanban_tab, "Производство (Kanban)")
+        self.tabs.addTab(self.kanban_tab, "Производство")
         self.tabs.addTab(self.invoices_tab, "Фактури")
         self.tabs.addTab(self.stock_tab, "Склад на заготовки")
         self.tabs.addTab(self.clients_tab, "Клиенти")

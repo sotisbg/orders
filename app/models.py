@@ -435,15 +435,28 @@ def delete_stock(stock_id: int) -> None:
         conn.close()
 
 
-def pending_demand_by_diameter():
-    """Диаметри на огледала, чакащи заготовка (статус no_blank), групирани."""
+def stock_key(diameter_mm, thickness_mm) -> tuple:
+    """Ключ Ø×дебелина за сравняване на склад и огледала (без дебелина = 0)."""
+    return (round(float(diameter_mm or 0), 1), round(float(thickness_mm or 0), 1))
+
+
+def pending_demand():
+    """Огледала, чакащи заготовка (статус no_blank), по Ø×дебелина:
+    {stock_key: [№ поръчка или „склад“, ...]}. Чете се при всяко опресняване,
+    затова следва всяка промяна на огледалата (диаметър, дебелина, статус)."""
     conn = db.connect()
     try:
         rows = conn.execute(
-            """SELECT diameter_mm, COUNT(*) AS n FROM mirrors
-               WHERE status='no_blank' GROUP BY diameter_mm"""
+            """SELECT m.diameter_mm, m.thickness_mm, o.order_number
+               FROM mirrors m LEFT JOIN orders o ON o.id = m.order_id
+               WHERE m.status='no_blank'
+               ORDER BY m.diameter_mm, m.thickness_mm, o.order_number"""
         ).fetchall()
-        return {r["diameter_mm"]: r["n"] for r in rows}
+        result = {}
+        for r in rows:
+            key = stock_key(r["diameter_mm"], r["thickness_mm"])
+            result.setdefault(key, []).append(r["order_number"] or "склад")
+        return result
     finally:
         conn.close()
 
