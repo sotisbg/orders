@@ -313,7 +313,7 @@ def add_mirror(order_id: Optional[int], blank_number: Optional[str], diameter_mm
             o = (conn.execute("SELECT order_type FROM orders WHERE id=?", (order_id,)).fetchone()
                  if order_id is not None else None)
             if o is None or (o["order_type"] or "") != "refigure":
-                _adjust_spare(conn, diameter_mm, thickness_mm, -1)
+                _take_blank(conn, cur.lastrowid, diameter_mm, thickness_mm)
         conn.commit()
         return cur.lastrowid
     finally:
@@ -350,15 +350,38 @@ def _holds_blank(status) -> bool:
     return status not in ("no_blank", "cancelled")
 
 
-def _adjust_spare(conn, diameter_mm, thickness_mm, delta: int) -> None:
-    """Резервните на склад за Ø×дебелина се местят с delta (не под 0).
-    Ако в склада няма такъв ред - нищо. Ръчната промяна в склада остава възможна."""
+def _stock_row(conn, diameter_mm, thickness_mm):
     key = stock_key(diameter_mm, thickness_mm)
-    for s in conn.execute("SELECT id, diameter_mm, thickness_mm, spare_count FROM stock"):
+    for s in conn.execute("SELECT id, diameter_mm, thickness_mm, spare_count, ordered_count "
+                          "FROM stock"):
         if stock_key(s["diameter_mm"], s["thickness_mm"]) == key:
-            conn.execute("UPDATE stock SET spare_count=? WHERE id=?",
-                         (max((s["spare_count"] or 0) + delta, 0), s["id"]))
-            return
+            return s
+    return None
+
+
+def _take_blank(conn, mirror_id, diameter_mm, thickness_mm) -> None:
+    """Огледалото взема заготовка: от резервните, а ако са 0 - от поръчаните
+    (значи поръчаната е пристигнала). Записва откъде в mirrors.blank_from."""
+    s = _stock_row(conn, diameter_mm, thickness_mm)
+    source = "none"
+    if s is not None and (s["spare_count"] or 0) > 0:
+        conn.execute("UPDATE stock SET spare_count=spare_count-1 WHERE id=?", (s["id"],))
+        source = "spare"
+    elif s is not None and (s["ordered_count"] or 0) > 0:
+        conn.execute("UPDATE stock SET ordered_count=ordered_count-1 WHERE id=?", (s["id"],))
+        source = "ordered"
+    conn.execute("UPDATE mirrors SET blank_from=? WHERE id=?", (source, mirror_id))
+
+
+def _return_blank(conn, mirror_id, diameter_mm, thickness_mm, source) -> None:
+    """Огледалото се връща в „Няма бланка“ - заготовката отива там, откъдето е взета
+    (огледало отпреди автоматиката, source=None - в резервните)."""
+    s = _stock_row(conn, diameter_mm, thickness_mm)
+    if s is not None and source == "ordered":
+        conn.execute("UPDATE stock SET ordered_count=ordered_count+1 WHERE id=?", (s["id"],))
+    elif s is not None and source in (None, "spare"):
+        conn.execute("UPDATE stock SET spare_count=spare_count+1 WHERE id=?", (s["id"],))
+    conn.execute("UPDATE mirrors SET blank_from=NULL WHERE id=?", (mirror_id,))
 
 
 def _blank_taken_delta(old_status, new_status) -> int:
@@ -375,7 +398,7 @@ def set_mirror_status(mirror_id: int, status: str) -> None:
     conn = db.connect()
     try:
         m = conn.execute(
-            """SELECT m.status, m.diameter_mm, m.thickness_mm, o.order_type
+            """SELECT m.status, m.diameter_mm, m.thickness_mm, m.blank_from, o.order_type
                FROM mirrors m LEFT JOIN orders o ON o.id = m.order_id WHERE m.id=?""",
             (mirror_id,),
         ).fetchone()
@@ -388,8 +411,11 @@ def set_mirror_status(mirror_id: int, status: str) -> None:
         # рефигурирането е огледало на клиента - не взема заготовка
         if m is not None and (m["order_type"] or "") != "refigure":
             delta = _blank_taken_delta(m["status"], status)
-            if delta:
-                _adjust_spare(conn, m["diameter_mm"], m["thickness_mm"], delta)
+            if delta < 0:
+                _take_blank(conn, mirror_id, m["diameter_mm"], m["thickness_mm"])
+            elif delta > 0:
+                _return_blank(conn, mirror_id, m["diameter_mm"], m["thickness_mm"],
+                              m["blank_from"])
         conn.commit()
     finally:
         conn.close()

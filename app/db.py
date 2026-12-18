@@ -53,7 +53,8 @@ CREATE TABLE IF NOT EXISTS mirrors (
     status TEXT NOT NULL DEFAULT 'no_blank',
     status_changed_at TEXT,
     notes TEXT,
-    material TEXT
+    material TEXT,
+    blank_from TEXT
 );
 
 CREATE TABLE IF NOT EXISTS stock (
@@ -224,6 +225,10 @@ def _migrate(conn) -> None:
             conn.execute("ALTER TABLE mirrors ADD COLUMN thickness_mm REAL")
         if "material" not in cols:
             conn.execute("ALTER TABLE mirrors ADD COLUMN material TEXT")
+        if "blank_from" not in cols:
+            # откъде е взета заготовката: 'spare' / 'ordered' / 'none' (нямаше);
+            # NULL - огледало отпреди автоматиката (връща се в резервните)
+            conn.execute("ALTER TABLE mirrors ADD COLUMN blank_from TEXT")
 
         order_id_notnull = any(
             row["name"] == "order_id" and row["notnull"]
