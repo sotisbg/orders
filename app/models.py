@@ -308,6 +308,12 @@ def add_mirror(order_id: Optional[int], blank_number: Optional[str], diameter_mm
             (order_id, blank_number, diameter_mm, thickness_mm, spec_text,
              coating_type, status, datetime.now().isoformat(), notes, material),
         )
+        # ново огледало направо със заготовка (не рефигуриране) - взема я от склада
+        if _holds_blank(status):
+            o = (conn.execute("SELECT order_type FROM orders WHERE id=?", (order_id,)).fetchone()
+                 if order_id is not None else None)
+            if o is None or (o["order_type"] or "") != "refigure":
+                _adjust_spare(conn, diameter_mm, thickness_mm, -1)
         conn.commit()
         return cur.lastrowid
     finally:
@@ -339,13 +345,51 @@ def delete_mirror(mirror_id: int) -> None:
         conn.close()
 
 
+def _holds_blank(status) -> bool:
+    """Огледало в този статус вече е взело заготовка."""
+    return status not in ("no_blank", "cancelled")
+
+
+def _adjust_spare(conn, diameter_mm, thickness_mm, delta: int) -> None:
+    """Резервните на склад за Ø×дебелина се местят с delta (не под 0).
+    Ако в склада няма такъв ред - нищо. Ръчната промяна в склада остава възможна."""
+    key = stock_key(diameter_mm, thickness_mm)
+    for s in conn.execute("SELECT id, diameter_mm, thickness_mm, spare_count FROM stock"):
+        if stock_key(s["diameter_mm"], s["thickness_mm"]) == key:
+            conn.execute("UPDATE stock SET spare_count=? WHERE id=?",
+                         (max((s["spare_count"] or 0) + delta, 0), s["id"]))
+            return
+
+
+def _blank_taken_delta(old_status, new_status) -> int:
+    """-1: огледалото взема заготовка от склада (от „Няма бланка“ напред);
+    +1: връща се в „Няма бланка“ (поправка на грешна смяна); иначе 0."""
+    if old_status == "no_blank" and _holds_blank(new_status):
+        return -1
+    if _holds_blank(old_status) and new_status == "no_blank":
+        return 1
+    return 0
+
+
 def set_mirror_status(mirror_id: int, status: str) -> None:
     conn = db.connect()
     try:
+        m = conn.execute(
+            """SELECT m.status, m.diameter_mm, m.thickness_mm, o.order_type
+               FROM mirrors m LEFT JOIN orders o ON o.id = m.order_id WHERE m.id=?""",
+            (mirror_id,),
+        ).fetchone()
+        if m is not None and m["status"] == status:
+            return
         conn.execute(
             "UPDATE mirrors SET status=?, status_changed_at=? WHERE id=?",
             (status, datetime.now().isoformat(), mirror_id),
         )
+        # рефигурирането е огледало на клиента - не взема заготовка
+        if m is not None and (m["order_type"] or "") != "refigure":
+            delta = _blank_taken_delta(m["status"], status)
+            if delta:
+                _adjust_spare(conn, m["diameter_mm"], m["thickness_mm"], delta)
         conn.commit()
     finally:
         conn.close()
